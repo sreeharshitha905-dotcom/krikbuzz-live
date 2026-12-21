@@ -14,11 +14,16 @@ const router = express.Router();
 // SUBMIT FAN PREDICTION
 // =====================================
 router.post("/:matchId", verifyToken, async (req, res) => {
-
     try {
-
         const { predictedRuns, predictedWickets } = req.body;
         const { matchId } = req.params;
+
+        // Validate match ID
+        if (!mongoose.Types.ObjectId.isValid(matchId)) {
+            return res.status(400).json({
+                message: "Invalid match ID"
+            });
+        }
 
         // Validate prediction values
         if (
@@ -60,8 +65,7 @@ router.post("/:matchId", verifyToken, async (req, res) => {
         }
 
         // Determine upcoming over
-        const overNumber =
-            Math.floor(match.balls / 6) + 1;
+        const overNumber = Math.floor(match.balls / 6) + 1;
 
         // Create prediction
         const prediction = new Prediction({
@@ -80,17 +84,13 @@ router.post("/:matchId", verifyToken, async (req, res) => {
         });
 
     } catch (error) {
-
         if (error.code === 11000) {
             return res.status(409).json({
                 message: "You have already predicted for this over"
             });
         }
 
-        console.error(
-            "Prediction error:",
-            error.message
-        );
+        console.error("Prediction error:", error.message);
 
         return res.status(500).json({
             message: "Failed to submit prediction"
@@ -102,11 +102,18 @@ router.post("/:matchId", verifyToken, async (req, res) => {
 // GET FAN PREDICTIONS FOR A MATCH
 // =====================================
 router.get("/:matchId", verifyToken, async (req, res) => {
-
     try {
+        const { matchId } = req.params;
+
+        // Validate match ID
+        if (!mongoose.Types.ObjectId.isValid(matchId)) {
+            return res.status(400).json({
+                message: "Invalid match ID"
+            });
+        }
 
         const predictions = await Prediction.find({
-            matchId: req.params.matchId,
+            matchId,
             userId: req.user.userId
         }).sort({
             overNumber: 1
@@ -115,11 +122,7 @@ router.get("/:matchId", verifyToken, async (req, res) => {
         return res.json(predictions);
 
     } catch (error) {
-
-        console.error(
-            "Fetch predictions error:",
-            error.message
-        );
+        console.error("Fetch predictions error:", error.message);
 
         return res.status(500).json({
             message: "Failed to fetch predictions"
@@ -135,14 +138,21 @@ router.post(
     verifyToken,
     verifyAdmin,
     async (req, res) => {
-
         try {
+            const { matchId } = req.params;
 
             const {
                 overNumber,
                 actualRuns,
                 actualWickets
             } = req.body;
+
+            // Validate match ID
+            if (!mongoose.Types.ObjectId.isValid(matchId)) {
+                return res.status(400).json({
+                    message: "Invalid match ID"
+                });
+            }
 
             // Validate actual over result
             if (
@@ -159,16 +169,24 @@ router.post(
                 });
             }
 
+            // Find match
+            const match = await Match.findById(matchId);
+
+            if (!match) {
+                return res.status(404).json({
+                    message: "Match not found"
+                });
+            }
+
             // Find unscored predictions
             const predictions = await Prediction.find({
-                matchId: req.params.matchId,
+                matchId,
                 overNumber,
                 scored: false
             });
 
             // Calculate points
             for (const prediction of predictions) {
-
                 let points = 0;
 
                 // Exact runs and wickets
@@ -205,11 +223,7 @@ router.post(
             });
 
         } catch (error) {
-
-            console.error(
-                "Scoring error:",
-                error.message
-            );
+            console.error("Scoring error:", error.message);
 
             return res.status(500).json({
                 message: "Failed to score predictions"
@@ -225,34 +239,47 @@ router.get(
     "/leaderboard/:matchId",
     verifyToken,
     async (req, res) => {
-
         try {
+            const { matchId } = req.params;
+
+            // Validate match ID
+            if (!mongoose.Types.ObjectId.isValid(matchId)) {
+                return res.status(400).json({
+                    message: "Invalid match ID"
+                });
+            }
 
             const leaderboard = await Prediction.aggregate([
-
                 {
                     $match: {
-                        matchId: new mongoose.Types.ObjectId(
-                            req.params.matchId
-                        )
+                        matchId: new mongoose.Types.ObjectId(matchId)
                     }
                 },
 
                 {
                     $group: {
                         _id: "$userId",
+
                         totalPoints: {
                             $sum: "$points"
                         },
+
                         totalPredictions: {
                             $sum: 1
+                        },
+
+                        scoredPredictions: {
+                            $sum: {
+                                $cond: ["$scored", 1, 0]
+                            }
                         }
                     }
                 },
 
                 {
                     $sort: {
-                        totalPoints: -1
+                        totalPoints: -1,
+                        scoredPredictions: -1
                     }
                 },
 
@@ -275,20 +302,16 @@ router.get(
                         userId: "$_id",
                         name: "$user.name",
                         totalPoints: 1,
-                        totalPredictions: 1
+                        totalPredictions: 1,
+                        scoredPredictions: 1
                     }
                 }
-
             ]);
 
             return res.json(leaderboard);
 
         } catch (error) {
-
-            console.error(
-                "Leaderboard error:",
-                error.message
-            );
+            console.error("Leaderboard error:", error.message);
 
             return res.status(500).json({
                 message: "Failed to fetch leaderboard"
