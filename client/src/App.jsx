@@ -1113,44 +1113,70 @@ function App() {
               </section>
 
               {/* Leaderboard */}
-              <section className="panel">
-                <h2>🏆 Leaderboard</h2>
+              
+{/* Leaderboard */}
+<section className="panel">
+  <h2>🏆 Fan Prediction Leaderboard</h2>
 
-                {!loggedInUser ? (
-                  <p>Please login to view the leaderboard.</p>
-                ) : leaderboard.length === 0 ? (
-                  <p>No leaderboard points available yet.</p>
-                ) : (
-                  leaderboard.map((item, index) => (
-                    <div
-                      className="leader"
-                      key={item._id || item.userId || index}
-                    >
-                      <span>
-                        {index === 0
-                          ? "🥇"
-                          : index === 1
-                          ? "🥈"
-                          : index === 2
-                          ? "🥉"
-                          : `${index + 1}.`}{" "}
-                        {item.name || "Fan"}
-                      </span>
+  {!loggedInUser ? (
+    <p>Please login to view the leaderboard.</p>
+  ) : leaderboard.length === 0 ? (
+    <p>No leaderboard points available yet.</p>
+  ) : (
+    <>
+      <div className="leaderboard-header">
+        <span>Rank / Fan</span>
+        <span>Points</span>
+      </div>
 
-                      <strong>
-                        {item.totalPoints ?? item.points ?? 0} pts
-                      </strong>
-                    </div>
-                  ))
-                )}
+      {leaderboard.map((item, index) => {
+        const rank = index + 1;
 
-                <button
-                  type="button"
-                  onClick={fetchPredictionData}
-                  disabled={!loggedInUser || !activeMatchId}
-                >
-                  Refresh Leaderboard
-                </button>
+        const medal =
+          rank === 1
+            ? "🥇"
+            : rank === 2
+            ? "🥈"
+            : rank === 3
+            ? "🥉"
+            : `${rank}.`;
+
+        return (
+          <div
+            className="leader"
+            key={item.userId || item._id || index}
+          >
+            <div className="leader-info">
+              <span className="leader-rank">{medal}</span>
+
+              <div>
+                <strong>{item.name || "Fan"}</strong>
+
+                <p className="leader-stats">
+                  {item.scoredPredictions || 0} scored /{" "}
+                  {item.totalPredictions || 0} predictions
+                </p>
+              </div>
+            </div>
+
+            <strong className="leader-points">
+              {item.totalPoints ?? 0} pts
+            </strong>
+          </div>
+        );
+      })}
+    </>
+  )}
+
+  <button
+    type="button"
+    onClick={fetchPredictionData}
+    disabled={!loggedInUser || !activeMatchId}
+  >
+    🔄 Refresh Leaderboard
+  </button>
+
+
               </section>
 
               {/* Fan Chat */}
