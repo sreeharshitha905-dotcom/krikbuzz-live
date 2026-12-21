@@ -1,39 +1,36 @@
-
-const OpenAI = require("openai");
-
-const client = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY
-});
-
 async function generateAICommentary(matchData) {
-    try {
-        const response = await client.responses.create({
-            model: "gpt-4.1-mini",
-            input: `
-You are a cricket match commentator.
+    const {
+        runs,
+        wickets,
+        overs,
+        runRate,
+        outcome,
+        team1,
+        team2
+    } = matchData;
 
-Generate one short, exciting, natural cricket commentary sentence.
-
-Match details:
-Team 1: ${matchData.team1}
-Team 2: ${matchData.team2}
-Score: ${matchData.runs}/${matchData.wickets}
-Overs: ${matchData.overs}
-Run rate: ${matchData.runRate}
-Latest ball outcome: ${matchData.outcome}
-
-Do not invent player names.
-Keep commentary under 40 words.
-`
-        });
-
-        return response.output_text;
-
-    } catch (error) {
-        console.error("AI commentary error:", error.message);
-
-        return "The match continues! Stay tuned for the next delivery.";
+    // Wicket commentary
+    if (outcome === "W") {
+        return `What a breakthrough! ${team1} vs ${team2}, now ${runs}/${wickets} after ${overs} overs.`;
     }
+
+    // Six commentary
+    if (outcome === 6) {
+        return `Massive six! The crowd is excited as the score reaches ${runs}/${wickets} after ${overs} overs.`;
+    }
+
+    // Four commentary
+    if (outcome === 4) {
+        return `Beautiful boundary! ${runs}/${wickets} after ${overs} overs. The run rate is ${runRate}.`;
+    }
+
+    // Dot ball commentary
+    if (outcome === 0) {
+        return `A dot ball! Pressure is building. The score remains ${runs}/${wickets} after ${overs} overs.`;
+    }
+
+    // General commentary
+    return `The batters keep moving! ${team1} vs ${team2}, ${runs}/${wickets} after ${overs} overs, with a run rate of ${runRate}.`;
 }
 
 module.exports = generateAICommentary;
