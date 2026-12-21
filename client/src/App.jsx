@@ -1,0 +1,1207 @@
+
+import { useState, useEffect, useRef } from "react";
+import { io } from "socket.io-client";
+import "./App.css";
+
+// Helper function for ball styling
+function getBallClass(outcome) {
+  if (outcome === "W") return "ball wicket";
+  if (outcome === 4) return "ball boundary";
+  if (outcome === 6) return "ball six";
+  if (outcome === 0) return "ball dot";
+  return "ball";
+}
+
+function App() {
+  const [activeTab, setActiveTab] = useState("Live");
+  const [serverStatus, setServerStatus] = useState("Checking...");
+
+  // Authentication states
+  const [showAuth, setShowAuth] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [loggedInUser, setLoggedInUser] = useState(null);
+  const [token, setToken] = useState("");
+
+  // Live match states
+  const [match, setMatch] = useState({
+    id: null,
+    team1: "",
+    team2: "",
+    status: "Upcoming",
+    runs: 0,
+    wickets: 0,
+    balls: 0,
+    feed: []
+  });
+
+  const lastSeq = useRef(0);
+
+  // Match Management states
+  const [managedMatches, setManagedMatches] = useState([]);
+  const [team1, setTeam1] = useState("");
+  const [team2, setTeam2] = useState("");
+  const [matchStatus, setMatchStatus] = useState("Upcoming");
+  const [matchMessage, setMatchMessage] = useState("");
+
+  // Prediction states
+  const [predictedRuns, setPredictedRuns] = useState("6");
+  const [predictedWickets, setPredictedWickets] = useState("0");
+  const [myPredictions, setMyPredictions] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [predictionMessage, setPredictionMessage] = useState("");
+  const [predictionLoading, setPredictionLoading] = useState(false);
+
+  // Match ID helper
+  const activeMatchId = match.id || match._id || null;
+
+  // Signup and Login
+  async function handleAuthSubmit(event) {
+    event.preventDefault();
+
+    setAuthMessage("");
+    setAuthLoading(true);
+
+    const endpoint =
+      authMode === "signup"
+        ? "http://localhost:5000/api/auth/signup"
+        : "http://localhost:5000/api/auth/login";
+
+    const body =
+      authMode === "signup"
+        ? {
+            name: authName,
+            email: authEmail,
+            password: authPassword
+          }
+        : {
+            email: authEmail,
+            password: authPassword
+          };
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setAuthMessage(data.message || "Something went wrong");
+        return;
+      }
+
+      if (authMode === "signup") {
+        setAuthMessage("Signup successful! Please login.");
+        setAuthMode("login");
+        setAuthName("");
+        setAuthPassword("");
+      } else {
+        setToken(data.token);
+
+        setLoggedInUser({
+          name: data.name,
+          role: data.role
+        });
+
+        setShowAuth(false);
+        setAuthMessage("");
+        setAuthName("");
+        setAuthEmail("");
+        setAuthPassword("");
+        setActiveTab("Live");
+      }
+    } catch (error) {
+      setAuthMessage("Cannot connect to the backend");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  // Logout
+  function handleLogout() {
+    setLoggedInUser(null);
+    setToken("");
+    setAuthMessage("");
+    setMatchMessage("");
+    setPredictionMessage("");
+    setManagedMatches([]);
+    setMyPredictions([]);
+    setLeaderboard([]);
+    setActiveTab("Live");
+  }
+
+  // Fetch matches from MongoDB
+  async function fetchManagedMatches() {
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/matches/manage",
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        if (Array.isArray(data)) {
+          setManagedMatches(data);
+        } else if (Array.isArray(data.matches)) {
+          setManagedMatches(data.matches);
+        } else {
+          setManagedMatches([]);
+        }
+
+        setMatchMessage("");
+      } else {
+        setMatchMessage(data.message || "Failed to fetch matches");
+      }
+    } catch (error) {
+      setMatchMessage("Cannot connect to backend");
+    }
+  }
+
+  // Create a new match
+  async function handleCreateMatch(event) {
+    event.preventDefault();
+    setMatchMessage("");
+
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/matches/manage",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            team1,
+            team2,
+            status: matchStatus
+          })
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setMatchMessage(data.message || "Match created successfully!");
+        setTeam1("");
+        setTeam2("");
+        setMatchStatus("Upcoming");
+        await fetchManagedMatches();
+      } else {
+        setMatchMessage(data.message || "Failed to create match");
+      }
+    } catch (error) {
+      setMatchMessage("Cannot connect to backend");
+    }
+  }
+
+  // Start a MongoDB match
+  async function handleStartMatch(id) {
+    setMatchMessage("");
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/matches/${id}/start`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setMatch({
+          ...data.match,
+          id: data.match.id || data.match._id,
+          feed: data.match.feed || []
+        });
+
+        setMatchMessage(data.message || "Match started!");
+        lastSeq.current = data.match.balls || 0;
+
+        await fetchManagedMatches();
+      } else {
+        setMatchMessage(data.message || "Could not start match");
+      }
+    } catch (error) {
+      setMatchMessage("Cannot connect to backend");
+    }
+  }
+
+  // Stop a MongoDB match
+  async function handleStopMatch(id) {
+    setMatchMessage("");
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/matches/${id}/stop`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setMatch({
+          ...data.match,
+          id: data.match.id || data.match._id,
+          feed: match.feed
+        });
+
+        setMatchMessage(data.message || "Match completed!");
+        await fetchManagedMatches();
+      } else {
+        setMatchMessage(data.message || "Could not stop match");
+      }
+    } catch (error) {
+      setMatchMessage("Cannot connect to backend");
+    }
+  }
+
+  // Delete a match
+  async function handleDeleteMatch(id) {
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this match?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/matches/manage/${id}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setMatchMessage(data.message || "Match deleted successfully!");
+        await fetchManagedMatches();
+      } else {
+        setMatchMessage(data.message || "Failed to delete match");
+      }
+    } catch (error) {
+      setMatchMessage("Cannot connect to backend");
+    }
+  }
+
+  // Fetch personal predictions
+  async function fetchMyPredictions() {
+    if (!token || !activeMatchId) return;
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/predictions/${activeMatchId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setMyPredictions(
+          Array.isArray(data) ? data : data.predictions || []
+        );
+      }
+    } catch (error) {
+      console.error("Could not fetch predictions:", error);
+    }
+  }
+
+  // Fetch leaderboard
+  async function fetchLeaderboard() {
+    if (!token || !activeMatchId) return;
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/predictions/leaderboard/${activeMatchId}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setLeaderboard(
+          Array.isArray(data) ? data : data.leaderboard || []
+        );
+      }
+    } catch (error) {
+      console.error("Could not fetch leaderboard:", error);
+    }
+  }
+
+  // Fetch all prediction data
+  async function fetchPredictionData() {
+    await Promise.all([
+      fetchMyPredictions(),
+      fetchLeaderboard()
+    ]);
+  }
+
+  // Submit next-over prediction
+  async function handleSubmitPrediction(event) {
+    event.preventDefault();
+
+    if (!loggedInUser || !token) {
+      setPredictionMessage("Please login to submit a prediction.");
+      return;
+    }
+
+    if (!activeMatchId) {
+      setPredictionMessage("No active match selected.");
+      return;
+    }
+
+    const runs = Number(predictedRuns);
+    const wickets = Number(predictedWickets);
+
+    if (
+      !Number.isInteger(runs) ||
+      runs < 0 ||
+      runs > 36 ||
+      !Number.isInteger(wickets) ||
+      wickets < 0 ||
+      wickets > 10
+    ) {
+      setPredictionMessage(
+        "Runs must be 0–36 and wickets must be 0–10."
+      );
+      return;
+    }
+
+    setPredictionLoading(true);
+    setPredictionMessage("");
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/api/predictions/${activeMatchId}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            predictedRuns: runs,
+            predictedWickets: wickets
+          })
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setPredictionMessage(
+          data.message || "Prediction submitted successfully!"
+        );
+
+        await fetchPredictionData();
+      } else {
+        setPredictionMessage(
+          data.message || "Prediction submission failed."
+        );
+      }
+    } catch (error) {
+      setPredictionMessage("Cannot connect to prediction API.");
+    } finally {
+      setPredictionLoading(false);
+    }
+  }
+
+  // Load MongoDB matches when Admin logs in
+  useEffect(() => {
+    if (loggedInUser?.role === "Admin" && token) {
+      fetchManagedMatches();
+    }
+  }, [loggedInUser, token]);
+
+  // Load prediction data when login or match changes
+  useEffect(() => {
+    if (token && activeMatchId) {
+      fetchPredictionData();
+    } else {
+      setMyPredictions([]);
+      setLeaderboard([]);
+    }
+  }, [token, activeMatchId]);
+
+  // Live match connection
+  useEffect(() => {
+    fetch("http://localhost:5000/api/health")
+      .then((response) => response.json())
+      .then((data) => setServerStatus(data.status))
+      .catch(() => setServerStatus("offline"));
+
+    const socket = io("http://localhost:5000");
+
+    socket.on("connect", () => {
+      console.log("Connected to live match");
+      socket.emit("replayRequest", lastSeq.current);
+    });
+
+    // Receive scoreboard and feed updates
+    socket.on("matchUpdate", (data) => {
+      setMatch((previous) => {
+        if (data.id !== previous.id) {
+          return {
+            ...data,
+            id: data.id || data._id,
+            feed: data.feed || []
+          };
+        }
+
+        const combinedFeed = [
+          ...(data.feed || []),
+          ...previous.feed
+        ];
+
+        const uniqueFeed = Array.from(
+          new Map(
+            combinedFeed.map((ball) => [ball.seq, ball])
+          ).values()
+        );
+
+        uniqueFeed.sort((a, b) => b.seq - a.seq);
+
+        return {
+          ...previous,
+          ...data,
+          id: data.id || data._id || previous.id,
+          feed: uniqueFeed.slice(0, 20)
+        };
+      });
+
+      lastSeq.current = Math.max(
+        lastSeq.current,
+        data.balls || 0
+      );
+    });
+
+    // Receive replay data
+    socket.on("replay", (data) => {
+      console.log("Replay received:", data.balls.length);
+
+      setMatch((previous) => {
+        const combinedFeed = [
+          ...previous.feed,
+          ...data.balls
+        ];
+
+        const uniqueFeed = Array.from(
+          new Map(
+            combinedFeed.map((ball) => [ball.seq, ball])
+          ).values()
+        );
+
+        uniqueFeed.sort((a, b) => b.seq - a.seq);
+
+        return {
+          ...previous,
+          feed: uniqueFeed.slice(0, 20)
+        };
+      });
+
+      if (data.balls.length > 0) {
+        const highestSeq = Math.max(
+          ...data.balls.map((ball) => ball.seq)
+        );
+
+        lastSeq.current = Math.max(
+          lastSeq.current,
+          highestSeq
+        );
+      }
+
+      if (!data.complete) {
+        console.log(
+          "Some older balls are no longer available in replay."
+        );
+      }
+    });
+
+    // Receive every new ball
+    socket.on("ball", (ball) => {
+      if (ball.seq <= lastSeq.current) return;
+
+      lastSeq.current = ball.seq;
+
+      setMatch((previous) => {
+        const combinedFeed = [
+          ball,
+          ...previous.feed
+        ];
+
+        const uniqueFeed = Array.from(
+          new Map(
+            combinedFeed.map((item) => [item.seq, item])
+          ).values()
+        );
+
+        uniqueFeed.sort((a, b) => b.seq - a.seq);
+
+        return {
+          ...previous,
+          runs: ball.runs,
+          wickets: ball.wickets,
+          balls: ball.seq,
+          feed: uniqueFeed.slice(0, 20)
+        };
+      });
+    });
+
+    socket.on("disconnect", () => {
+      console.log("Disconnected from live match");
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, []);
+
+  // Calculate overs
+  const overs = Math.floor(match.balls / 6);
+  const ballsInOver = match.balls % 6;
+
+  const target = 186;
+  const runsNeeded = Math.max(0, target - match.runs);
+  const ballsRemaining = Math.max(0, 120 - match.balls);
+
+  const currentRunRate =
+    match.balls > 0
+      ? (match.runs / (match.balls / 6)).toFixed(2)
+      : "0.00";
+
+  // Navigation tabs
+  const tabs = [
+    "Live",
+    "Predictions",
+    "Leaderboard",
+    "Fan Chat"
+  ];
+
+  if (loggedInUser?.role === "Admin") {
+    tabs.push("Admin Dashboard");
+  }
+
+  return (
+    <div className="app">
+      {/* Navbar */}
+      <header className="navbar">
+        <h1 className="logo">🏏 Krikbuzz Live</h1>
+
+        <nav>
+          {tabs.map((tab) => (
+            <button
+              key={tab}
+              className={activeTab === tab ? "active" : ""}
+              onClick={() => setActiveTab(tab)}
+            >
+              {tab}
+            </button>
+          ))}
+        </nav>
+
+        {loggedInUser ? (
+          <div className="user-section">
+            <span>Hi, {loggedInUser.name}</span>
+
+            {loggedInUser.role === "Admin" && (
+              <button
+                className="login"
+                onClick={() => setActiveTab("Admin Dashboard")}
+              >
+                Admin Dashboard
+              </button>
+            )}
+
+            <button className="login" onClick={handleLogout}>
+              Logout
+            </button>
+          </div>
+        ) : (
+          <button
+            className="login"
+            onClick={() => {
+              setAuthMode("login");
+              setAuthMessage("");
+              setShowAuth(true);
+            }}
+          >
+            Login
+          </button>
+        )}
+      </header>
+
+      {/* Authentication popup */}
+      {showAuth && (
+        <div className="auth-overlay">
+          <div className="auth-modal">
+            <button
+              className="auth-close"
+              onClick={() => setShowAuth(false)}
+            >
+              ✕
+            </button>
+
+            <h2>{authMode === "signup" ? "Fan Signup" : "Login"}</h2>
+            <p>Welcome to Krikbuzz Live!</p>
+
+            <form onSubmit={handleAuthSubmit}>
+              {authMode === "signup" && (
+                <input
+                  type="text"
+                  placeholder="Enter your name"
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  required
+                />
+              )}
+
+              <input
+                type="email"
+                placeholder="Enter your email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                required
+              />
+
+              <input
+                type="password"
+                placeholder="Enter your password"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                required
+                minLength={6}
+              />
+
+              <button
+                type="submit"
+                className="auth-submit"
+                disabled={authLoading}
+              >
+                {authLoading
+                  ? "Please wait..."
+                  : authMode === "signup"
+                  ? "Create Account"
+                  : "Login"}
+              </button>
+            </form>
+
+            {authMessage && (
+              <p className="auth-message">{authMessage}</p>
+            )}
+
+            <p className="auth-switch">
+              {authMode === "signup"
+                ? "Already have an account?"
+                : "Don't have an account?"}
+
+              <button
+                onClick={() => {
+                  setAuthMode(
+                    authMode === "signup" ? "login" : "signup"
+                  );
+                  setAuthMessage("");
+                }}
+              >
+                {authMode === "signup" ? "Login" : "Signup"}
+              </button>
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="container">
+        {/* Admin Dashboard */}
+        {activeTab === "Admin Dashboard" &&
+        loggedInUser?.role === "Admin" ? (
+          <section className="panel">
+            <h2>🛠️ Admin Dashboard</h2>
+            <p>Welcome, {loggedInUser.name}!</p>
+            <p>Role: {loggedInUser.role}</p>
+
+            <div className="content-grid">
+              {/* Match Management */}
+              <section className="panel">
+                <h3>🏏 Match Management</h3>
+                <h4>Create New Match</h4>
+
+                <form onSubmit={handleCreateMatch}>
+                  <input
+                    type="text"
+                    placeholder="Enter Team 1"
+                    value={team1}
+                    onChange={(e) => setTeam1(e.target.value)}
+                    required
+                  />
+
+                  <input
+                    type="text"
+                    placeholder="Enter Team 2"
+                    value={team2}
+                    onChange={(e) => setTeam2(e.target.value)}
+                    required
+                  />
+
+                  <select
+                    value={matchStatus}
+                    onChange={(e) => setMatchStatus(e.target.value)}
+                  >
+                    <option value="Upcoming">Upcoming</option>
+                    <option value="Live">Live</option>
+                    <option value="Completed">Completed</option>
+                  </select>
+
+                  <button type="submit">Create Match</button>
+                </form>
+
+                {matchMessage && (
+                  <p className="auth-message">{matchMessage}</p>
+                )}
+
+                <hr />
+
+                <h4>Matches Stored in MongoDB</h4>
+
+                <button onClick={fetchManagedMatches}>
+                  Refresh Matches
+                </button>
+
+                {managedMatches.length === 0 ? (
+                  <p>No matches found.</p>
+                ) : (
+                  managedMatches.map((item) => (
+                    <div className="panel" key={item._id}>
+                      <h4>
+                        {item.team1} vs {item.team2}
+                      </h4>
+
+                      <p>Status: {item.status}</p>
+                      <p>Score: {item.runs}/{item.wickets}</p>
+                      <p>Balls: {item.balls}</p>
+
+                      {item.status === "Upcoming" && (
+                        <button
+                          onClick={() => handleStartMatch(item._id)}
+                        >
+                          ▶ Start Match
+                        </button>
+                      )}
+
+                      {item.status === "Live" &&
+                      activeMatchId === item._id && (
+                        <button
+                          onClick={() => handleStopMatch(item._id)}
+                        >
+                          ⏹ Stop Match
+                        </button>
+                      )}
+
+                      {item.status === "Live" &&
+                      activeMatchId !== item._id && (
+                        <p>This match is marked Live.</p>
+                      )}
+
+                      {item.status !== "Live" && (
+                        <button
+                          onClick={() => handleDeleteMatch(item._id)}
+                        >
+                          Delete Match
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+
+                <button onClick={() => setActiveTab("Live")}>
+                  View Live Match
+                </button>
+              </section>
+
+              {/* User Management */}
+              <section className="panel">
+                <h3>👥 User Management</h3>
+                <p>User management features will be added next.</p>
+              </section>
+
+              {/* Match Statistics */}
+              <section className="panel">
+                <h3>📊 Match Statistics</h3>
+                <p>Total Runs: {match.runs}</p>
+                <p>Total Wickets: {match.wickets}</p>
+                <p>Total Balls: {match.balls}</p>
+              </section>
+            </div>
+          </section>
+        ) : (
+          <>
+            <div className="live-label">
+              {match.status === "Live"
+                ? "🔴 LIVE MATCH"
+                : match.status === "Completed"
+                ? "🏁 COMPLETED MATCH"
+                : "🏏 UPCOMING MATCH"}
+            </div>
+
+            <p>Backend Status: {serverStatus}</p>
+
+            {/* Scorecard */}
+            <section className="score-card">
+              <p className="match-title">
+                {match.team1 && match.team2
+                  ? `${match.team1.toUpperCase()} vs ${match.team2.toUpperCase()}`
+                  : "No match selected"}
+              </p>
+
+              <div className="teams">
+                <div className="team">
+                  <div className="flag">🏏</div>
+                  <h2>{match.team1 || "Team 1"}</h2>
+                  <p className="score">
+                    {match.runs}/{match.wickets}
+                  </p>
+                  <p className="overs">
+                    {overs}.{ballsInOver} Overs
+                  </p>
+                </div>
+
+                <div className="vs">VS</div>
+
+                <div className="team">
+                  <div className="flag">🏏</div>
+                  <h2>{match.team2 || "Team 2"}</h2>
+                  <p className="score">Yet to bat</p>
+                  <p className="overs">Target: {target}</p>
+                </div>
+              </div>
+
+              <div className="status">
+                {match.status === "Upcoming"
+                  ? "Waiting for Admin to start the match."
+                  : match.status === "Completed"
+                  ? "Match completed."
+                  : match.runs >= target
+                  ? `${match.team1} has reached the target!`
+                  : match.balls >= 120 || match.wickets >= 10
+                  ? "Innings completed"
+                  : `${match.team1} needs ${runsNeeded} runs in ${ballsRemaining} balls`}
+              </div>
+            </section>
+
+            {/* Content Grid */}
+            <div className="content-grid">
+              {/* Ball-by-Ball Commentary Feed */}
+              <section className="panel">
+                <h2>🏏 Ball-by-Ball Commentary</h2>
+
+                <p className="small-text">
+                  Live commentary updates every 3 seconds
+                </p>
+
+                {match.feed.length === 0 ? (
+                  <p>Waiting for the first ball...</p>
+                ) : (
+                  <div className="commentary-feed">
+                    {match.feed.map((ball) => (
+                      <div
+                        className={getBallClass(ball.outcome)}
+                        key={ball.seq}
+                      >
+                        <span className="ball-number">
+                          {ball.over}.{ball.ball}
+                        </span>
+
+                        <span className="ball-result">
+                          {ball.outcome === "W"
+                            ? "🔴 WICKET"
+                            : ball.outcome === 4
+                            ? "🏏 FOUR"
+                            : ball.outcome === 6
+                            ? "🚀 SIX"
+                            : ball.outcome === 0
+                            ? "⚪ DOT"
+                            : `${ball.outcome} RUN(S)`}
+                        </span>
+
+                        <span className="ball-description">
+                          {ball.description}
+                        </span>
+
+                        <span className="ball-score">
+                          Score: {ball.runs}/{ball.wickets}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* AI Commentary */}
+              <section className="panel">
+                <h2>🤖 AI Match Commentary</h2>
+
+                {match.feed.length > 0 ? (
+                  <>
+                    <div className="ai-commentary">
+                      <h3>🏏 Live Match Analysis</h3>
+
+                      <p>
+                        {match.team1} is currently at{" "}
+                        {match.runs}/{match.wickets} after{" "}
+                        {overs}.{ballsInOver} overs.
+                      </p>
+
+                      <p>
+                        Latest Ball: {match.feed[0].over}.
+                        {match.feed[0].ball}
+                      </p>
+
+                      <p>{match.feed[0].description}</p>
+
+                      {match.feed[0].outcome === "W" && (
+                        <p>
+                          ⚠️ A wicket has fallen! The batting team
+                          needs to rebuild.
+                        </p>
+                      )}
+
+                      {match.feed[0].outcome === 4 && (
+                        <p>
+                          🔥 A boundary! The batting side is gaining
+                          momentum.
+                        </p>
+                      )}
+
+                      {match.feed[0].outcome === 6 && (
+                        <p>
+                          🚀 A massive six! Excellent scoring
+                          momentum.
+                        </p>
+                      )}
+
+                      {match.feed[0].outcome === 0 && (
+                        <p>
+                          🎯 A dot ball. The bowling side is applying
+                          pressure.
+                        </p>
+                      )}
+
+                      <p>Current Run Rate: {currentRunRate}</p>
+                    </div>
+
+                    <div className="ai-label">
+                      Smart Live Commentary Demo
+                    </div>
+                  </>
+                ) : (
+                  <p>Waiting for match updates...</p>
+                )}
+              </section>
+
+              {/* Predictions */}
+              <section className="panel">
+                <h2>🎯 Predict Next Over</h2>
+
+                <p>Predict the runs and wickets for the next over.</p>
+
+                {!loggedInUser ? (
+                  <p className="small-text">
+                    Please login to submit a prediction.
+                  </p>
+                ) : match.status !== "Live" ? (
+                  <p className="small-text">
+                    Predictions are available when a match is live.
+                  </p>
+                ) : (
+                  <form onSubmit={handleSubmitPrediction}>
+                    <label>Predicted Runs (0–36)</label>
+
+                    <input
+                      type="number"
+                      min="0"
+                      max="36"
+                      value={predictedRuns}
+                      onChange={(e) => setPredictedRuns(e.target.value)}
+                      required
+                    />
+
+                    <label>Predicted Wickets (0–10)</label>
+
+                    <input
+                      type="number"
+                      min="0"
+                      max="10"
+                      value={predictedWickets}
+                      onChange={(e) =>
+                        setPredictedWickets(e.target.value)
+                      }
+                      required
+                    />
+
+                    <button
+                      type="submit"
+                      disabled={predictionLoading}
+                    >
+                      {predictionLoading
+                        ? "Submitting..."
+                        : "Submit Prediction"}
+                    </button>
+                  </form>
+                )}
+
+                {predictionMessage && (
+                  <p className="auth-message">
+                    {predictionMessage}
+                  </p>
+                )}
+
+                <hr />
+
+                <h3>📋 My Predictions</h3>
+
+                {myPredictions.length === 0 ? (
+                  <p>No predictions submitted yet.</p>
+                ) : (
+                  myPredictions.map((item) => (
+                    <div className="leader" key={item._id}>
+                      <span>
+                        Over {item.overNumber}: {item.predictedRuns}{" "}
+                        runs, {item.predictedWickets} wickets
+                      </span>
+
+                      <strong>{item.points || 0} pts</strong>
+                    </div>
+                  ))
+                )}
+              </section>
+
+              {/* Leaderboard */}
+              <section className="panel">
+                <h2>🏆 Leaderboard</h2>
+
+                {!loggedInUser ? (
+                  <p>Please login to view the leaderboard.</p>
+                ) : leaderboard.length === 0 ? (
+                  <p>No leaderboard points available yet.</p>
+                ) : (
+                  leaderboard.map((item, index) => (
+                    <div
+                      className="leader"
+                      key={item._id || item.userId || index}
+                    >
+                      <span>
+                        {index === 0
+                          ? "🥇"
+                          : index === 1
+                          ? "🥈"
+                          : index === 2
+                          ? "🥉"
+                          : `${index + 1}.`}{" "}
+                        {item.name || "Fan"}
+                      </span>
+
+                      <strong>
+                        {item.totalPoints ?? item.points ?? 0} pts
+                      </strong>
+                    </div>
+                  ))
+                )}
+
+                <button
+                  type="button"
+                  onClick={fetchPredictionData}
+                  disabled={!loggedInUser || !activeMatchId}
+                >
+                  Refresh Leaderboard
+                </button>
+              </section>
+
+              {/* Fan Chat */}
+              <section className="panel chat-panel">
+                <h2>💬 Fan Chat</h2>
+
+                <div className="chat-message">
+                  <strong>Rahul:</strong> What a shot!
+                </div>
+
+                <div className="chat-message">
+                  <strong>Priya:</strong> India is winning!
+                </div>
+
+                <input
+                  type="text"
+                  placeholder={
+                    loggedInUser
+                      ? "Chat feature coming next..."
+                      : "Login to chat..."
+                  }
+                  disabled
+                />
+              </section>
+
+              {/* Ask Match */}
+              <section className="panel">
+                <h2>🤖 Ask the Match</h2>
+
+                <p>
+                  Ask questions about the match using stored match
+                  statistics.
+                </p>
+
+                <input
+                  type="text"
+                  placeholder="Who is the top scorer?"
+                  disabled
+                />
+
+                <button className="ask-button" disabled>
+                  Ask AI
+                </button>
+              </section>
+            </div>
+          </>
+        )}
+
+        <footer>
+          Krikbuzz Live | Real-time Cricket with AI
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+export default App;

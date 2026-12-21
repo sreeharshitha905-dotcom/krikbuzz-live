@@ -1,0 +1,60 @@
+
+/* Ball-by-Ball Commentary Feed */
+
+.commentary-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 15px;
+}
+
+.commentary-feed .ball {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px;
+  background: #f4f6f8;
+  border-radius: 10px;
+  border-left: 5px solid #64748b;
+}
+
+.commentary-feed .ball-number {
+  font-weight: bold;
+  color: #334155;
+  min-width: 40px;
+}
+
+.commentary-feed .ball-result {
+  font-weight: bold;
+  min-width: 90px;
+}
+
+.commentary-feed .ball-description {
+  flex: 1;
+}
+
+.commentary-feed .ball-score {
+  font-weight: bold;
+  color: #166534;
+}
+
+.commentary-feed .boundary {
+  border-left-color: #2563eb;
+  background: #eff6ff;
+}
+
+.commentary-feed .six {
+  border-left-color: #9333ea;
+  background: #faf5ff;
+}
+
+.commentary-feed .wicket {
+  border-left-color: #dc2626;
+  background: #fef2f2;
+}
+
+.commentary-feed .dot {
+  border-left-color: #64748b;
+  background: #f1f5f9;
+}
