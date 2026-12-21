@@ -3,6 +3,9 @@ import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
 import "./App.css";
 
+// Deployed Render backend URL
+const API_URL = "https://krikbuzz-live-johh.onrender.com";
+
 // Helper function for ball styling
 function getBallClass(outcome) {
   if (outcome === "W") return "ball wicket";
@@ -68,8 +71,8 @@ function App() {
 
     const endpoint =
       authMode === "signup"
-        ? "http://localhost:5000/api/auth/signup"
-        : "http://localhost:5000/api/auth/login";
+        ? `${API_URL}/api/auth/signup`
+        : `${API_URL}/api/auth/login`;
 
     const body =
       authMode === "signup"
@@ -143,7 +146,7 @@ function App() {
   async function fetchManagedMatches() {
     try {
       const response = await fetch(
-        "http://localhost:5000/api/matches/manage",
+        `${API_URL}/api/matches/manage`,
         {
           headers: {
             Authorization: `Bearer ${token}`
@@ -178,7 +181,7 @@ function App() {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/matches/manage",
+        `${API_URL}/api/matches/manage`,
         {
           method: "POST",
           headers: {
@@ -215,7 +218,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://localhost:5000/api/matches/${id}/start`,
+        `${API_URL}/api/matches/${id}/start`,
         {
           method: "POST",
           headers: {
@@ -251,7 +254,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://localhost:5000/api/matches/${id}/stop`,
+        `${API_URL}/api/matches/${id}/stop`,
         {
           method: "POST",
           headers: {
@@ -289,7 +292,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://localhost:5000/api/matches/manage/${id}`,
+        `${API_URL}/api/matches/manage/${id}`,
         {
           method: "DELETE",
           headers: {
@@ -317,7 +320,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://localhost:5000/api/predictions/${activeMatchId}`,
+        `${API_URL}/api/predictions/${activeMatchId}`,
         {
           headers: {
             Authorization: `Bearer ${token}`
@@ -343,7 +346,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://localhost:5000/api/predictions/leaderboard/${activeMatchId}`,
+        `${API_URL}/api/predictions/leaderboard/${activeMatchId}`,
         {
           headers: {
             Authorization: `Bearer ${token}`
@@ -407,7 +410,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://localhost:5000/api/predictions/${activeMatchId}`,
+        `${API_URL}/api/predictions/${activeMatchId}`,
         {
           method: "POST",
           headers: {
@@ -460,12 +463,12 @@ function App() {
 
   // Live match connection
   useEffect(() => {
-    fetch("http://localhost:5000/api/health")
+    fetch(`${API_URL}/api/health`)
       .then((response) => response.json())
       .then((data) => setServerStatus(data.status))
       .catch(() => setServerStatus("offline"));
 
-    const socket = io("http://localhost:5000");
+    const socket = io(API_URL);
 
     socket.on("connect", () => {
       console.log("Connected to live match");
