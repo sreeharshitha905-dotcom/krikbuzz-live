@@ -378,3 +378,96 @@ header nav {
     margin-top: 12px;
   }
 }
+
+/* =====================================
+   KRIKBUZZ LIVE - MODERN DARK THEME
+===================================== */
+
+body {
+  background: #0f172a;
+  color: #f1f5f9;
+  font-family: Arial, sans-serif;
+}
+
+#root {
+  background: #0f172a;
+  color: #f1f5f9;
+}
+
+.container {
+  background: #0f172a;
+  color: #f1f5f9;
+}
+
+header h1 {
+  color: #22c55e;
+}
+
+.panel,
+.score-card,
+.ask-match-panel {
+  background: #1e293b;
+  color: #f1f5f9;
+  border: 1px solid #334155;
+  border-radius: 14px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+button {
+  background: #334155;
+  color: #f8fafc;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+button:hover {
+  background: #475569;
+}
+
+input,
+textarea,
+select {
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #475569;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8;
+}
+
+.commentary-feed .ball {
+  background: #1e293b;
+  color: #f1f5f9;
+}
+
+.chat-messages {
+  background: #0f172a;
+}
+
+.chat-message {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.leader {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.ask-answer {
+  background: #14532d;
+  color: #f1f5f9;
+}
+
+.ask-answer p {
+  color: #f1f5f9;
+}
