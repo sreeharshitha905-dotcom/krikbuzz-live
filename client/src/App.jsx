@@ -3,10 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
 import "./App.css";
 
-// Deployed Render backend URL
 const API_URL = "https://krikbuzz-live-johh.onrender.com";
 
-// Helper function for ball styling
 function getBallClass(outcome) {
   if (outcome === "W") return "ball wicket";
   if (outcome === 4) return "ball boundary";
@@ -19,7 +17,7 @@ function App() {
   const [activeTab, setActiveTab] = useState("Live");
   const [serverStatus, setServerStatus] = useState("Checking...");
 
-  // Authentication states
+  // Authentication
   const [showAuth, setShowAuth] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authName, setAuthName] = useState("");
@@ -30,7 +28,7 @@ function App() {
   const [loggedInUser, setLoggedInUser] = useState(null);
   const [token, setToken] = useState("");
 
-  // Live match states
+  // Live match
   const [match, setMatch] = useState({
     id: null,
     team1: "",
@@ -43,15 +41,22 @@ function App() {
   });
 
   const lastSeq = useRef(0);
+  const chatSocketRef = useRef(null);
 
-  // Match Management states
+  // Fan Chat
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatMessageStatus, setChatMessageStatus] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+
+  // Match Management
   const [managedMatches, setManagedMatches] = useState([]);
   const [team1, setTeam1] = useState("");
   const [team2, setTeam2] = useState("");
   const [matchStatus, setMatchStatus] = useState("Upcoming");
   const [matchMessage, setMatchMessage] = useState("");
 
-  // Prediction states
+  // Predictions
   const [predictedRuns, setPredictedRuns] = useState("6");
   const [predictedWickets, setPredictedWickets] = useState("0");
   const [myPredictions, setMyPredictions] = useState([]);
@@ -59,13 +64,11 @@ function App() {
   const [predictionMessage, setPredictionMessage] = useState("");
   const [predictionLoading, setPredictionLoading] = useState(false);
 
-  // Match ID helper
   const activeMatchId = match.id || match._id || null;
 
   // Signup and Login
   async function handleAuthSubmit(event) {
     event.preventDefault();
-
     setAuthMessage("");
     setAuthLoading(true);
 
@@ -136,10 +139,59 @@ function App() {
     setAuthMessage("");
     setMatchMessage("");
     setPredictionMessage("");
+    setChatMessageStatus("");
+    setChatInput("");
     setManagedMatches([]);
     setMyPredictions([]);
     setLeaderboard([]);
     setActiveTab("Live");
+  }
+
+  // Send Fan Chat message
+  function handleSendChatMessage(event) {
+    event.preventDefault();
+
+    if (!loggedInUser || !token) {
+      setChatMessageStatus("Please login to chat.");
+      return;
+    }
+
+    const message = chatInput.trim();
+
+    if (!message) {
+      setChatMessageStatus("Please enter a message.");
+      return;
+    }
+
+    if (message.length > 300) {
+      setChatMessageStatus(
+        "Message must be 300 characters or less."
+      );
+      return;
+    }
+
+    const socket = chatSocketRef.current;
+
+    if (!socket || !socket.connected) {
+      setChatMessageStatus("Chat connection is unavailable.");
+      return;
+    }
+
+    setChatSending(true);
+    setChatMessageStatus("");
+
+    socket.emit("chatMessage", message, (response) => {
+      setChatSending(false);
+
+      if (response?.ok) {
+        setChatInput("");
+        setChatMessageStatus("Message sent!");
+      } else {
+        setChatMessageStatus(
+          response?.message || "Unable to send message."
+        );
+      }
+    });
   }
 
   // Fetch matches from MongoDB
@@ -212,7 +264,7 @@ function App() {
     }
   }
 
-  // Start a MongoDB match
+  // Start a match
   async function handleStartMatch(id) {
     setMatchMessage("");
 
@@ -248,7 +300,7 @@ function App() {
     }
   }
 
-  // Stop a MongoDB match
+  // Stop a match
   async function handleStopMatch(id) {
     setMatchMessage("");
 
@@ -366,7 +418,6 @@ function App() {
     }
   }
 
-  // Fetch all prediction data
   async function fetchPredictionData() {
     await Promise.all([
       fetchMyPredictions(),
@@ -444,14 +495,14 @@ function App() {
     }
   }
 
-  // Load MongoDB matches when Admin logs in
+  // Load Admin matches
   useEffect(() => {
     if (loggedInUser?.role === "Admin" && token) {
       fetchManagedMatches();
     }
   }, [loggedInUser, token]);
 
-  // Load prediction data when login or match changes
+  // Load prediction data
   useEffect(() => {
     if (token && activeMatchId) {
       fetchPredictionData();
@@ -461,21 +512,27 @@ function App() {
     }
   }, [token, activeMatchId]);
 
-  // Live match connection
+  // Live match and chat Socket.IO connection
   useEffect(() => {
     fetch(`${API_URL}/api/health`)
       .then((response) => response.json())
       .then((data) => setServerStatus(data.status))
       .catch(() => setServerStatus("offline"));
 
-    const socket = io(API_URL);
+    const socket = io(API_URL, {
+      auth: {
+        token: token || ""
+      }
+    });
+
+    chatSocketRef.current = socket;
 
     socket.on("connect", () => {
       console.log("Connected to live match");
       socket.emit("replayRequest", lastSeq.current);
     });
 
-    // Receive scoreboard and feed updates
+    // Receive scoreboard updates
     socket.on("matchUpdate", (data) => {
       setMatch((previous) => {
         if (data.id !== previous.id) {
@@ -555,7 +612,7 @@ function App() {
       }
     });
 
-    // Receive every new ball
+    // Receive each new ball
     socket.on("ball", (ball) => {
       if (ball.seq <= lastSeq.current) return;
 
@@ -585,14 +642,29 @@ function App() {
       });
     });
 
+    // Receive moderated chat messages
+    socket.on("chatMessage", (message) => {
+      setChatMessages((previous) => {
+        if (previous.some((item) => item.id === message.id)) {
+          return previous;
+        }
+
+        return [...previous, message].slice(-100);
+      });
+    });
+
     socket.on("disconnect", () => {
       console.log("Disconnected from live match");
     });
 
     return () => {
       socket.disconnect();
+
+      if (chatSocketRef.current === socket) {
+        chatSocketRef.current = null;
+      }
     };
-  }, []);
+  }, [token]);
 
   // Calculate overs
   const overs = Math.floor(match.balls / 6);
@@ -607,7 +679,7 @@ function App() {
       ? (match.runs / (match.balls / 6)).toFixed(2)
       : "0.00";
 
-  // Navigation tabs
+  // Navigation
   const tabs = [
     "Live",
     "Predictions",
@@ -927,7 +999,7 @@ function App() {
 
             {/* Content Grid */}
             <div className="content-grid">
-              {/* Ball-by-Ball Commentary Feed */}
+              {/* Ball-by-Ball Commentary */}
               <section className="panel">
                 <h2>🏏 Ball-by-Ball Commentary</h2>
 
@@ -1113,93 +1185,135 @@ function App() {
               </section>
 
               {/* Leaderboard */}
-              
-{/* Leaderboard */}
-<section className="panel">
-  <h2>🏆 Fan Prediction Leaderboard</h2>
+              <section className="panel">
+                <h2>🏆 Fan Prediction Leaderboard</h2>
 
-  {!loggedInUser ? (
-    <p>Please login to view the leaderboard.</p>
-  ) : leaderboard.length === 0 ? (
-    <p>No leaderboard points available yet.</p>
-  ) : (
-    <>
-      <div className="leaderboard-header">
-        <span>Rank / Fan</span>
-        <span>Points</span>
-      </div>
+                {!loggedInUser ? (
+                  <p>Please login to view the leaderboard.</p>
+                ) : leaderboard.length === 0 ? (
+                  <p>No leaderboard points available yet.</p>
+                ) : (
+                  <>
+                    <div className="leaderboard-header">
+                      <span>Rank / Fan</span>
+                      <span>Points</span>
+                    </div>
 
-      {leaderboard.map((item, index) => {
-        const rank = index + 1;
+                    {leaderboard.map((item, index) => {
+                      const rank = index + 1;
 
-        const medal =
-          rank === 1
-            ? "🥇"
-            : rank === 2
-            ? "🥈"
-            : rank === 3
-            ? "🥉"
-            : `${rank}.`;
+                      const medal =
+                        rank === 1
+                          ? "🥇"
+                          : rank === 2
+                          ? "🥈"
+                          : rank === 3
+                          ? "🥉"
+                          : `${rank}.`;
 
-        return (
-          <div
-            className="leader"
-            key={item.userId || item._id || index}
-          >
-            <div className="leader-info">
-              <span className="leader-rank">{medal}</span>
+                      return (
+                        <div
+                          className="leader"
+                          key={item.userId || item._id || index}
+                        >
+                          <div className="leader-info">
+                            <span className="leader-rank">{medal}</span>
 
-              <div>
-                <strong>{item.name || "Fan"}</strong>
+                            <div>
+                              <strong>{item.name || "Fan"}</strong>
 
-                <p className="leader-stats">
-                  {item.scoredPredictions || 0} scored /{" "}
-                  {item.totalPredictions || 0} predictions
-                </p>
-              </div>
-            </div>
+                              <p className="leader-stats">
+                                {item.scoredPredictions || 0} scored /{" "}
+                                {item.totalPredictions || 0} predictions
+                              </p>
+                            </div>
+                          </div>
 
-            <strong className="leader-points">
-              {item.totalPoints ?? 0} pts
-            </strong>
-          </div>
-        );
-      })}
-    </>
-  )}
+                          <strong className="leader-points">
+                            {item.totalPoints ?? 0} pts
+                          </strong>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
 
-  <button
-    type="button"
-    onClick={fetchPredictionData}
-    disabled={!loggedInUser || !activeMatchId}
-  >
-    🔄 Refresh Leaderboard
-  </button>
-
-
+                <button
+                  type="button"
+                  onClick={fetchPredictionData}
+                  disabled={!loggedInUser || !activeMatchId}
+                >
+                  🔄 Refresh Leaderboard
+                </button>
               </section>
 
               {/* Fan Chat */}
               <section className="panel chat-panel">
                 <h2>💬 Fan Chat</h2>
 
-                <div className="chat-message">
-                  <strong>Rahul:</strong> What a shot!
+                <p className="small-text">
+                  Chat with other cricket fans in real time.
+                </p>
+
+                <div className="chat-messages">
+                  {chatMessages.length === 0 ? (
+                    <p>No messages yet. Start the conversation!</p>
+                  ) : (
+                    chatMessages.map((message) => (
+                      <div
+                        className="chat-message"
+                        key={message.id}
+                      >
+                        <div className="chat-message-header">
+                          <strong>{message.name}</strong>
+
+                          <span className="chat-time">
+                            {new Date(
+                              message.timestamp
+                            ).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit"
+                            })}
+                          </span>
+                        </div>
+
+                        <p>{message.message}</p>
+                      </div>
+                    ))
+                  )}
                 </div>
 
-                <div className="chat-message">
-                  <strong>Priya:</strong> India is winning!
-                </div>
+                {loggedInUser ? (
+                  <form onSubmit={handleSendChatMessage}>
+                    <input
+                      type="text"
+                      placeholder="Type your message..."
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      maxLength={300}
+                      disabled={chatSending}
+                    />
 
-                <input
-                  type="text"
-                  placeholder={
-                    loggedInUser
-                      ? "Chat feature coming next..."
-                      : "Login to chat..."
-                  }
-                  disabled
-                />
+                    <p className="small-text">
+                      {chatInput.length}/300 characters
+                    </p>
+
+                    <button
+                      type="submit"
+                      disabled={chatSending}
+                    >
+                      {chatSending ? "Sending..." : "Send Message"}
+                    </button>
+                  </form>
+                ) : (
+                  <p>Please login to send chat messages.</p>
+                )}
+
+                {chatMessageStatus && (
+                  <p className="auth-message">
+                    {chatMessageStatus}
+                  </p>
+                )}
               </section>
 
               {/* Ask Match */}

@@ -4,6 +4,8 @@ const mongoose = require("mongoose");
 const express = require("express");
 const cors = require("cors");
 const http = require("http");
+const jwt = require("jsonwebtoken");
+const OpenAI = require("openai");
 const { Server } = require("socket.io");
 
 // Authentication routes
@@ -18,12 +20,20 @@ const predictionRoutes = require("./routes/predictionRoutes");
 // Models
 const Match = require("./models/Match");
 const Prediction = require("./models/Prediction");
+const User = require("./models/User");
 
 // Authentication middleware
 const { verifyToken, verifyAdmin } = require("./middleware/auth");
 
 // Rule-based commentary function
 const generateAICommentary = require("./aiCommentary");
+
+// OpenAI client for chat moderation
+const openai = process.env.OPENAI_API_KEY
+    ? new OpenAI({
+          apiKey: process.env.OPENAI_API_KEY
+      })
+    : null;
 
 // Express app
 const app = express();
@@ -45,6 +55,94 @@ const io = new Server(server, {
     }
 });
 
+// =====================================
+// OPTIONAL SOCKET AUTHENTICATION
+// Guests can still receive live scores.
+// Authentication is required only to send chat messages.
+// =====================================
+
+io.use((socket, next) => {
+    const token = socket.handshake.auth?.token;
+
+    // Allow guests to connect for live scores
+    if (!token) {
+        socket.user = null;
+        return next();
+    }
+
+    try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+        socket.user = {
+            userId: String(decoded.userId),
+            role: decoded.role
+        };
+
+        next();
+    } catch (error) {
+        // Invalid token should not block live-score viewing
+        socket.user = null;
+        next();
+    }
+});
+
+// =====================================
+// FAN CHAT RATE LIMITING
+// 5 messages per user in 10 seconds
+// =====================================
+
+const chatRateLimits = new Map();
+
+const CHAT_MESSAGE_LIMIT = 5;
+const CHAT_WINDOW_MS = 10000;
+const CHAT_MAX_LENGTH = 300;
+
+function checkChatRateLimit(userId) {
+    const now = Date.now();
+
+    let timestamps = chatRateLimits.get(userId) || [];
+
+    // Remove timestamps outside the time window
+    timestamps = timestamps.filter(
+        (timestamp) => now - timestamp < CHAT_WINDOW_MS
+    );
+
+    if (timestamps.length >= CHAT_MESSAGE_LIMIT) {
+        chatRateLimits.set(userId, timestamps);
+
+        return false;
+    }
+
+    timestamps.push(now);
+
+    chatRateLimits.set(userId, timestamps);
+
+    return true;
+}
+
+// =====================================
+// AI CHAT MODERATION
+// =====================================
+
+async function moderateChatMessage(message) {
+    if (!openai) {
+        throw new Error("OpenAI moderation is not configured");
+    }
+
+    const moderationResponse = await openai.moderations.create({
+        model: "omni-moderation-latest",
+        input: message
+    });
+
+    const moderationResult = moderationResponse.results?.[0];
+
+    if (!moderationResult) {
+        throw new Error("Moderation response was empty");
+    }
+
+    return moderationResult.flagged === true;
+}
+
 // Current live match
 let match = {
     id: null,
@@ -65,19 +163,28 @@ let simulatorBusy = false;
 let overStartRuns = 0;
 let overStartWickets = 0;
 
-// Health API
+// =====================================
+// HEALTH API
+// =====================================
+
 app.get("/api/health", (req, res) => {
     res.json({
         status: "ok"
     });
 });
 
-// Get current live match
+// =====================================
+// GET CURRENT LIVE MATCH
+// =====================================
+
 app.get("/api/matches", (req, res) => {
     res.json(match);
 });
 
-// Rule-based fallback commentary
+// =====================================
+// RULE-BASED FALLBACK COMMENTARY
+// =====================================
+
 function generateCommentary(outcome) {
     const overs = Math.floor(match.balls / 6);
     const ballsInOver = match.balls % 6;
@@ -96,7 +203,8 @@ function generateCommentary(outcome) {
         if (match.wickets >= 9) {
             commentary = "WICKET! The batting team is down to its last wicket!";
         } else if (match.wickets >= 7) {
-            commentary = "WICKET! The bowling team is putting the batting side under pressure!";
+            commentary =
+                "WICKET! The bowling team is putting the batting side under pressure!";
         } else {
             commentary = "WICKET! A breakthrough for the bowling side!";
         }
@@ -115,9 +223,11 @@ function generateCommentary(outcome) {
     }
 
     if (match.wickets >= 8 && outcome !== "W") {
-        commentary += " The batting team must protect its remaining wickets.";
+        commentary +=
+            " The batting team must protect its remaining wickets.";
     } else if (match.wickets >= 5 && outcome !== "W") {
-        commentary += " The batting side needs a careful partnership.";
+        commentary +=
+            " The batting side needs a careful partnership.";
     }
 
     if (match.runs >= 100 && outcome !== "W") {
@@ -125,15 +235,20 @@ function generateCommentary(outcome) {
     }
 
     if (match.balls % 6 === 0) {
-        commentary += ` End of over ${overs}! Score: ${score}. Run rate: ${runRate}.`;
+        commentary +=
+            ` End of over ${overs}! Score: ${score}. Run rate: ${runRate}.`;
     }
 
-    commentary += ` Score: ${score} after ${oversText} overs. Run rate: ${runRate}.`;
+    commentary +=
+        ` Score: ${score} after ${oversText} overs. Run rate: ${runRate}.`;
 
     return commentary;
 }
 
-// Start a MongoDB match
+// =====================================
+// START A MONGODB MATCH
+// =====================================
+
 app.post(
     "/api/matches/:id/start",
     verifyToken,
@@ -150,7 +265,8 @@ app.post(
 
             if (simulatorRunning) {
                 return res.status(400).json({
-                    message: "Another match is already running. Stop it first."
+                    message:
+                        "Another match is already running. Stop it first."
                 });
             }
 
@@ -191,7 +307,10 @@ app.post(
     }
 );
 
-// Stop the current match
+// =====================================
+// STOP THE CURRENT MATCH
+// =====================================
+
 app.post(
     "/api/matches/:id/stop",
     verifyToken,
@@ -237,7 +356,10 @@ app.post(
     }
 );
 
-// Generate one ball with commentary
+// =====================================
+// GENERATE ONE BALL WITH COMMENTARY
+// =====================================
+
 async function simulateBall() {
     if (!simulatorRunning || simulatorBusy) {
         return;
@@ -296,7 +418,7 @@ async function simulateBall() {
                 ? ((match.runs * 6) / match.balls).toFixed(2)
                 : "0.00";
 
-        // Generate local commentary
+        // Generate commentary
         let description;
 
         try {
@@ -421,13 +543,19 @@ async function simulateBall() {
     }
 }
 
-// Socket connection
+// =====================================
+// SOCKET CONNECTION
+// =====================================
+
 io.on("connection", (socket) => {
     console.log("Fan connected");
 
     socket.emit("matchUpdate", match);
 
-    // Replay missed balls
+    // =====================================
+    // REPLAY MISSED BALLS
+    // =====================================
+
     socket.on("replayRequest", (lastSeq) => {
         const lastReceived = Number(lastSeq) || 0;
 
@@ -453,19 +581,159 @@ io.on("connection", (socket) => {
         console.log(`${missedBalls.length} missed balls sent`);
     });
 
+    // =====================================
+    // M5: FAN CHAT MESSAGE
+    // =====================================
+
+    socket.on("chatMessage", async (rawMessage, callback) => {
+        const reply = (response) => {
+            if (typeof callback === "function") {
+                callback(response);
+            }
+        };
+
+        try {
+            // Require authenticated user
+            if (!socket.user || !socket.user.userId) {
+                return reply({
+                    ok: false,
+                    message: "Please log in to send chat messages."
+                });
+            }
+
+            // Validate message type
+            if (typeof rawMessage !== "string") {
+                return reply({
+                    ok: false,
+                    message: "Invalid message."
+                });
+            }
+
+            const message = rawMessage.trim();
+
+            // Reject empty messages
+            if (!message) {
+                return reply({
+                    ok: false,
+                    message: "Message cannot be empty."
+                });
+            }
+
+            // Reject messages that exceed the character limit
+            if (message.length > CHAT_MAX_LENGTH) {
+                return reply({
+                    ok: false,
+                    message:
+                        `Message must be ${CHAT_MAX_LENGTH} characters or less.`
+                });
+            }
+
+            // Apply rate limiting
+            const allowed = checkChatRateLimit(socket.user.userId);
+
+            if (!allowed) {
+                return reply({
+                    ok: false,
+                    message:
+                        "You're sending messages too quickly. Please wait a few seconds."
+                });
+            }
+
+            // Retrieve user from database
+            const user = await User.findById(socket.user.userId)
+                .select("name role");
+
+            if (!user) {
+                return reply({
+                    ok: false,
+                    message: "User account not found. Please log in again."
+                });
+            }
+
+            // Only Fans and Admins can chat
+            if (user.role !== "Fan" && user.role !== "Admin") {
+                return reply({
+                    ok: false,
+                    message: "You are not allowed to send chat messages."
+                });
+            }
+
+            // AI moderation
+            let flagged;
+
+            try {
+                flagged = await moderateChatMessage(message);
+            } catch (error) {
+                console.error("Chat moderation error:", error.message);
+
+                return reply({
+                    ok: false,
+                    message:
+                        "Chat moderation is temporarily unavailable. Please try again later."
+                });
+            }
+
+            // Do not broadcast flagged messages
+            if (flagged) {
+                return reply({
+                    ok: false,
+                    message:
+                        "Your message was not sent because it did not pass chat moderation."
+                });
+            }
+
+            // Approved chat message
+            const chatMessage = {
+                id: new mongoose.Types.ObjectId().toString(),
+                name: user.name,
+                message,
+                timestamp: new Date().toISOString()
+            };
+
+            // Broadcast approved message to connected users
+            io.emit("chatMessage", chatMessage);
+
+            reply({
+                ok: true,
+                message: "Message sent successfully."
+            });
+
+            console.log(`Chat message sent by ${user.name}`);
+        } catch (error) {
+            console.error("Chat message error:", error.message);
+
+            reply({
+                ok: false,
+                message: "Unable to send message. Please try again."
+            });
+        }
+    });
+
+    // =====================================
+    // DISCONNECT
+    // =====================================
+
     socket.on("disconnect", () => {
         console.log("Fan disconnected");
     });
 });
 
-// Simulator runs every 3 seconds
+// =====================================
+// SIMULATOR RUNS EVERY 3 SECONDS
+// =====================================
+
 setInterval(simulateBall, 3000);
 
-// Start server only after MongoDB connects
+// =====================================
+// START SERVER ONLY AFTER MONGODB CONNECTS
+// =====================================
+
 async function startServer() {
     try {
         if (!process.env.MONGO_URI) {
-            throw new Error("MONGO_URI is missing from environment variables");
+            throw new Error(
+                "MONGO_URI is missing from environment variables"
+            );
         }
 
         await mongoose.connect(process.env.MONGO_URI, {
