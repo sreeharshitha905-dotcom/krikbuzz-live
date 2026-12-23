@@ -674,10 +674,20 @@ function App() {
   const overs = Math.floor(match.balls / 6);
   const ballsInOver = match.balls % 6;
 
-  const target = 186;
-  const runsNeeded = Math.max(0, target - match.runs);
-  const ballsRemaining = Math.max(0, 120 - match.balls);
+  // Target is based on the first innings score
+const firstInningsScore = match.firstInningsScore;
 
+const target =
+  firstInningsScore != null
+    ? Number(firstInningsScore) + 1
+    : null;
+
+const runsNeeded =
+  target !== null
+    ? Math.max(0, target - match.runs)
+    : 0;
+
+const ballsRemaining = Math.max(0, 120 - match.balls);
   const currentRunRate =
     match.balls > 0
       ? (match.runs / (match.balls / 6)).toFixed(2)
@@ -1082,7 +1092,9 @@ function App() {
                   <div className="flag">🏏</div>
                   <h2>{match.team2 || "Team 2"}</h2>
                   <p className="score">Yet to bat</p>
-                  <p className="overs">Target: {target}</p>
+                  <p className="overs">
+  Target: {target !== null ? target : "Waiting for 1st innings"}
+</p>
                 </div>
               </div>
 
