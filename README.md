@@ -42,7 +42,7 @@ krikbuzz-live/
 
 ## 🌐 Live Demo
 
-Deployed application: https://krikbuzz-live-johh.onrender.com
+Deployed application:https://krikbuzz-live-frontend.onrender.com/
 
 ## 💻 Getting Started
 
