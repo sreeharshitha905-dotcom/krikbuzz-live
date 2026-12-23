@@ -64,6 +64,10 @@ function App() {
   const [predictionMessage, setPredictionMessage] = useState("");
   const [predictionLoading, setPredictionLoading] = useState(false);
 
+  // Ask the Match (rule-based match statistics Q&A)
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askAnswer, setAskAnswer] = useState("");
+
   const activeMatchId = match.id || match._id || null;
 
   // Signup and Login
@@ -678,6 +682,50 @@ function App() {
     match.balls > 0
       ? (match.runs / (match.balls / 6)).toFixed(2)
       : "0.00";
+
+  // Answer questions using the match statistics currently available in the app
+  function handleAskMatch(event) {
+    event.preventDefault();
+
+    const question = askQuestion.trim().toLowerCase();
+    if (!question) {
+      setAskAnswer("Please type a question about the match.");
+      return;
+    }
+
+    const latestBall = match.feed.length > 0 ? match.feed[0] : null;
+    let answer;
+
+    if (question.includes("top scorer") || question.includes("highest scorer") || question.includes("who scored most")) {
+      answer = "Individual batter scores are not tracked in the current match data, so I cannot identify the top scorer yet.";
+    } else if (question.includes("run rate") || question.includes("current rate")) {
+      answer = `The current run rate is ${currentRunRate} runs per over.`;
+    } else if (question.includes("wicket")) {
+      answer = `The batting team has lost ${match.wickets} wicket(s).`;
+    } else if (question.includes("over")) {
+      answer = `The innings is at ${overs}.${ballsInOver} overs (${match.balls} legal ball(s) recorded).`;
+    } else if (question.includes("target")) {
+      answer = `The target is ${target} runs.`;
+    } else if (question.includes("remaining") || question.includes("need") || question.includes("left to win")) {
+      answer = match.runs >= target
+        ? `The target of ${target} has been reached.`
+        : `The batting team needs ${runsNeeded} more run(s) from ${ballsRemaining} ball(s) to reach the target of ${target}.`;
+    } else if (question.includes("latest ball") || question.includes("last ball") || question.includes("what happened")) {
+      answer = latestBall
+        ? `Latest ball: ${latestBall.over}.${latestBall.ball} — ${latestBall.description}. Score: ${latestBall.runs}/${latestBall.wickets}.`
+        : "No ball has been recorded yet. Commentary will appear once the match starts.";
+    } else if (question.includes("score") || question.includes("how many run") || question.includes("current run")) {
+      answer = `${match.team1 || "The batting team"} is at ${match.runs}/${match.wickets} after ${overs}.${ballsInOver} overs.`;
+    } else if (question.includes("team") || question.includes("playing")) {
+      answer = match.team1 && match.team2
+        ? `The match is ${match.team1} vs ${match.team2}.`
+        : "No match teams are selected yet.";
+    } else {
+      answer = "I can answer about the current score, run rate, wickets, overs, target, runs needed, or latest ball. Try one of those questions.";
+    }
+
+    setAskAnswer(answer);
+  }
 
   // Navigation
   const tabs = [
@@ -1317,23 +1365,32 @@ function App() {
               </section>
 
               {/* Ask Match */}
-              <section className="panel">
+              <section className="panel ask-match-panel">
                 <h2>🤖 Ask the Match</h2>
 
-                <p>
-                  Ask questions about the match using stored match
-                  statistics.
-                </p>
+                <p>Ask questions about the current match statistics.</p>
 
-                <input
-                  type="text"
-                  placeholder="Who is the top scorer?"
-                  disabled
-                />
+                <form className="ask-match-form" onSubmit={handleAskMatch}>
+                  <input
+                    type="text"
+                    placeholder="Try: What is the current score?"
+                    value={askQuestion}
+                    onChange={(e) => setAskQuestion(e.target.value)}
+                    aria-label="Ask a question about the match"
+                    required
+                  />
 
-                <button className="ask-button" disabled>
-                  Ask AI
-                </button>
+                  <button className="ask-button" type="submit">
+                    Ask
+                  </button>
+                </form>
+
+                {askAnswer && (
+                  <div className="ask-answer" role="status">
+                    <h3>Match Answer</h3>
+                    <p>{askAnswer}</p>
+                  </div>
+                )}
               </section>
             </div>
           </>
