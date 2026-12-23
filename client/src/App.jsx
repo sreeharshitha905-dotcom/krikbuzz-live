@@ -728,12 +728,9 @@ function App() {
   }
 
   // Navigation
-  const tabs = [
-    "Live",
-    "Predictions",
-    "Leaderboard",
-    "Fan Chat"
-  ];
+  const tabs = loggedInUser
+  ? ["Home", "Live", "Predictions", "Leaderboard", "Fan Chat"]
+  : ["Live", "Predictions", "Leaderboard", "Fan Chat"];
 
   if (loggedInUser?.role === "Admin") {
     tabs.push("Admin Dashboard");
@@ -870,8 +867,65 @@ function App() {
       {/* Main Content */}
       <main className="container">
         {/* Admin Dashboard */}
-        {activeTab === "Admin Dashboard" &&
-        loggedInUser?.role === "Admin" ? (
+        {activeTab === "Home" && loggedInUser ? (
+  <section className="panel home-panel">
+    <h2>🏏 Welcome to Krikbuzz Live!</h2>
+
+    <p>
+      Hello, {loggedInUser.name}! Welcome to your cricket fan home page.
+    </p>
+
+    <p>
+      Explore live matches, make predictions, check the leaderboard,
+      and chat with other cricket fans.
+    </p>
+
+    <div className="content-grid">
+      <section className="panel">
+        <h3>🔴 Live Matches</h3>
+        <p>View live scores and ball-by-ball commentary.</p>
+        <button onClick={() => setActiveTab("Live")}>
+          View Live Matches
+        </button>
+      </section>
+
+      <section className="panel">
+        <h3>🎯 Predictions</h3>
+        <p>Predict the next over and earn points.</p>
+        <button onClick={() => setActiveTab("Predictions")}>
+          Make Predictions
+        </button>
+      </section>
+
+      <section className="panel">
+        <h3>🏆 Leaderboard</h3>
+        <p>Check your ranking against other fans.</p>
+        <button onClick={() => setActiveTab("Leaderboard")}>
+          View Leaderboard
+        </button>
+      </section>
+
+      <section className="panel">
+        <h3>💬 Fan Chat</h3>
+        <p>Connect with other cricket fans.</p>
+        <button onClick={() => setActiveTab("Fan Chat")}>
+          Open Fan Chat
+        </button>
+      </section>
+
+      {loggedInUser.role === "Admin" && (
+        <section className="panel">
+          <h3>🛠️ Admin Dashboard</h3>
+          <p>Manage matches and view match statistics.</p>
+          <button onClick={() => setActiveTab("Admin Dashboard")}>
+            Open Admin Dashboard
+          </button>
+        </section>
+      )}
+    </div>
+  </section>
+) : activeTab === "Admin Dashboard" &&
+  loggedInUser?.role === "Admin" ? (
           <section className="panel">
             <h2>🛠️ Admin Dashboard</h2>
             <p>Welcome, {loggedInUser.name}!</p>
