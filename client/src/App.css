@@ -153,3 +153,173 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+/* Ask the Match */
+.ask-match-panel {
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 24px;
+}
+
+.ask-match-panel h2 {
+  color: #0f5132;
+  margin-bottom: 12px;
+}
+
+.ask-match-form {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.ask-match-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+.ask-button {
+  padding: 12px 20px;
+  border: none;
+  border-radius: 8px;
+  background: #198754;
+  color: white;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.ask-button:hover {
+  background: #146c43;
+}
+
+.ask-answer {
+  margin-top: 20px;
+  padding: 16px;
+  background: #eaf7ef;
+  border-left: 4px solid #198754;
+  border-radius: 8px;
+}
+
+.ask-answer h3 {
+  margin-top: 0;
+  color: #146c43;
+}
+
+.ask-answer p {
+  margin-bottom: 0;
+  color: #1f2937;
+}
+
+@media (max-width: 600px) {
+  .ask-match-form {
+    flex-direction: column;
+  }
+
+  .ask-button {
+    width: 100%;
+  }
+}
+
+/* =====================================
+   M7 - MOBILE RESPONSIVE IMPROVEMENTS
+===================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+}
+
+#root {
+  width: 100%;
+  min-width: 320px;
+}
+
+.container {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.content-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, 280px), 1fr)
+  );
+  gap: 16px;
+}
+
+.panel,
+.score-card {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .container {
+    padding: 12px;
+  }
+
+  header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  header nav {
+    width: 100%;
+  }
+
+  header nav button {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  header h1 {
+    font-size: 28px;
+    text-align: center;
+  }
+
+  .content-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .panel,
+  .score-card {
+    padding: 14px;
+  }
+
+  .leader {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .leaderboard-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .commentary-feed .ball {
+    flex-wrap: wrap;
+    padding: 10px;
+  }
+}
