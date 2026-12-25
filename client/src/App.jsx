@@ -61,6 +61,11 @@ function App() {
   const [matchStatus, setMatchStatus] = useState("Upcoming");
   const [matchMessage, setMatchMessage] = useState("");
 
+  // Admin User Management
+  const [managedUsers, setManagedUsers] = useState([]);
+  const [usersMessage, setUsersMessage] = useState("");
+  const [usersLoading, setUsersLoading] = useState(false);
+
   // Predictions
   const [predictedRuns, setPredictedRuns] = useState("6");
   const [predictedWickets, setPredictedWickets] = useState("0");
@@ -151,6 +156,8 @@ function App() {
     setChatMessageStatus("");
     setChatInput("");
     setManagedMatches([]);
+    setManagedUsers([]);
+    setUsersMessage("");
     setMyPredictions([]);
     setLeaderboard([]);
     setActiveTab("Live");
@@ -232,6 +239,35 @@ function App() {
       }
     } catch (error) {
       setMatchMessage("Cannot connect to backend");
+    }
+  }
+
+  // Fetch registered users for Admin User Management
+  async function fetchManagedUsers() {
+    if (!token || loggedInUser?.role !== "Admin") return;
+
+    setUsersLoading(true);
+    setUsersMessage("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/auth/users`, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setManagedUsers(Array.isArray(data.users) ? data.users : []);
+        setUsersMessage(`Registered users: ${data.totalUsers ?? data.users?.length ?? 0}`);
+      } else {
+        setUsersMessage(data.message || "Failed to fetch users.");
+      }
+    } catch (error) {
+      setUsersMessage("Cannot connect to backend while fetching users.");
+    } finally {
+      setUsersLoading(false);
     }
   }
 
@@ -509,6 +545,7 @@ function App() {
   useEffect(() => {
     if (loggedInUser?.role === "Admin" && token) {
       fetchManagedMatches();
+      fetchManagedUsers();
     }
   }, [loggedInUser, token]);
 
@@ -1079,7 +1116,35 @@ const ballsRemaining = Math.max(0, 120 - match.balls);
               {/* User Management */}
               <section className="panel">
                 <h3>👥 User Management</h3>
-                <p>User management features will be added next.</p>
+                <p>View registered users and their account roles.</p>
+
+                <button
+                  type="button"
+                  onClick={fetchManagedUsers}
+                  disabled={usersLoading}
+                >
+                  {usersLoading ? "Loading Users..." : "🔄 Refresh Users"}
+                </button>
+
+                {usersMessage && (
+                  <p className="auth-message">{usersMessage}</p>
+                )}
+
+                {usersLoading && managedUsers.length === 0 ? (
+                  <p>Loading registered users...</p>
+                ) : managedUsers.length === 0 ? (
+                  <p>No registered users found.</p>
+                ) : (
+                  <div className="user-management-list">
+                    {managedUsers.map((user) => (
+                      <div className="panel" key={user._id}>
+                        <h4>{user.name || "Unnamed User"}</h4>
+                        <p>Email: {user.email || "Not available"}</p>
+                        <p>Role: {user.role || "Fan"}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </section>
 
               {/* Match Statistics */}

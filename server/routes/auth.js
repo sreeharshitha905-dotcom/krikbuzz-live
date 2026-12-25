@@ -76,9 +76,6 @@ router.post("/login", async (req, res) => {
             email: normalizedEmail
         });
 
-        console.log("Login email:", normalizedEmail);
-        console.log("User found:", !!user);
-
         if (!user) {
             return res.status(401).json({
                 message: "User not found. Please signup first."
@@ -90,8 +87,6 @@ router.post("/login", async (req, res) => {
             user.password
         );
 
-        console.log("Password matched:", isMatch);
-
         if (!isMatch) {
             return res.status(401).json({
                 message: "Incorrect password"
@@ -99,8 +94,6 @@ router.post("/login", async (req, res) => {
         }
 
         if (!process.env.JWT_SECRET) {
-            console.error("JWT_SECRET is missing");
-
             return res.status(500).json({
                 message: "Server authentication configuration error"
             });
@@ -140,6 +133,31 @@ router.get("/admin", verifyToken, verifyAdmin, (req, res) => {
     return res.json({
         message: "Welcome Admin! Access granted."
     });
+});
+
+// ===============================
+// ADMIN USER MANAGEMENT
+// GET ALL REGISTERED USERS
+// ===============================
+router.get("/users", verifyToken, verifyAdmin, async (req, res) => {
+    try {
+        const users = await User.find()
+            .select("-password")
+            .sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            message: "Users retrieved successfully",
+            totalUsers: users.length,
+            users
+        });
+
+    } catch (error) {
+        console.error("Get users error:", error.message);
+
+        return res.status(500).json({
+            message: "Failed to retrieve users"
+        });
+    }
 });
 
 // ===============================
