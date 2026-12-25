@@ -37,10 +37,15 @@ function App() {
     runs: 0,
     wickets: 0,
     balls: 0,
+    innings: 1,
+    firstInningsScore: null,
+    battingTeam: "",
+    bowlingTeam: "",
     feed: []
   });
 
   const lastSeq = useRef(0);
+  const lastInnings = useRef(1);
   const chatSocketRef = useRef(null);
 
   // Fan Chat
@@ -293,6 +298,7 @@ function App() {
         });
 
         setMatchMessage(data.message || "Match started!");
+        lastInnings.current = data.match.innings || 1;
         lastSeq.current = data.match.balls || 0;
 
         await fetchManagedMatches();
@@ -538,6 +544,12 @@ function App() {
 
     // Receive scoreboard updates
     socket.on("matchUpdate", (data) => {
+      const incomingInnings = data.innings || 1;
+      if (incomingInnings !== lastInnings.current) {
+        lastInnings.current = incomingInnings;
+        lastSeq.current = data.balls || 0;
+      }
+
       setMatch((previous) => {
         if (data.id !== previous.id) {
           return {
@@ -554,11 +566,11 @@ function App() {
 
         const uniqueFeed = Array.from(
           new Map(
-            combinedFeed.map((ball) => [ball.seq, ball])
+            combinedFeed.map((ball) => [`${ball.innings || 1}-${ball.seq}`, ball])
           ).values()
         );
 
-        uniqueFeed.sort((a, b) => b.seq - a.seq);
+        uniqueFeed.sort((a, b) => (b.innings || 1) - (a.innings || 1) || b.seq - a.seq);
 
         return {
           ...previous,
@@ -586,11 +598,11 @@ function App() {
 
         const uniqueFeed = Array.from(
           new Map(
-            combinedFeed.map((ball) => [ball.seq, ball])
+            combinedFeed.map((ball) => [`${ball.innings || 1}-${ball.seq}`, ball])
           ).values()
         );
 
-        uniqueFeed.sort((a, b) => b.seq - a.seq);
+        uniqueFeed.sort((a, b) => (b.innings || 1) - (a.innings || 1) || b.seq - a.seq);
 
         return {
           ...previous,
@@ -603,10 +615,10 @@ function App() {
           ...data.balls.map((ball) => ball.seq)
         );
 
-        lastSeq.current = Math.max(
-          lastSeq.current,
-          highestSeq
-        );
+        const replayInnings = data.balls[data.balls.length - 1].innings || lastInnings.current;
+        if (replayInnings === lastInnings.current) {
+          lastSeq.current = Math.max(lastSeq.current, highestSeq);
+        }
       }
 
       if (!data.complete) {
@@ -618,6 +630,11 @@ function App() {
 
     // Receive each new ball
     socket.on("ball", (ball) => {
+      const ballInnings = ball.innings || 1;
+      if (ballInnings !== lastInnings.current) {
+        lastInnings.current = ballInnings;
+        lastSeq.current = 0;
+      }
       if (ball.seq <= lastSeq.current) return;
 
       lastSeq.current = ball.seq;
@@ -630,17 +647,20 @@ function App() {
 
         const uniqueFeed = Array.from(
           new Map(
-            combinedFeed.map((item) => [item.seq, item])
+            combinedFeed.map((item) => [`${item.innings || 1}-${item.seq}`, item])
           ).values()
         );
 
-        uniqueFeed.sort((a, b) => b.seq - a.seq);
+        uniqueFeed.sort((a, b) => (b.innings || 1) - (a.innings || 1) || b.seq - a.seq);
 
         return {
           ...previous,
           runs: ball.runs,
           wickets: ball.wickets,
           balls: ball.seq,
+          innings: ball.innings || previous.innings || 1,
+          battingTeam: ball.battingTeam || previous.battingTeam,
+          bowlingTeam: ball.bowlingTeam || previous.bowlingTeam,
           feed: uniqueFeed.slice(0, 20)
         };
       });
@@ -682,6 +702,13 @@ const target =
     ? Number(firstInningsScore) + 1
     : null;
 
+const currentBattingTeam =
+  match.battingTeam || (match.innings === 2 ? match.team2 : match.team1);
+const currentBowlingTeam =
+  match.bowlingTeam || (match.innings === 2 ? match.team1 : match.team2);
+const targetReached =
+  match.status === "Completed" && target !== null && match.runs >= target;
+
 const runsNeeded =
   target !== null
     ? Math.max(0, target - match.runs)
@@ -715,17 +742,27 @@ const ballsRemaining = Math.max(0, 120 - match.balls);
     } else if (question.includes("over")) {
       answer = `The innings is at ${overs}.${ballsInOver} overs (${match.balls} legal ball(s) recorded).`;
     } else if (question.includes("target")) {
-      answer = `The target is ${target} runs.`;
-    } else if (question.includes("remaining") || question.includes("need") || question.includes("left to win")) {
-      answer = match.runs >= target
-        ? `The target of ${target} has been reached.`
-        : `The batting team needs ${runsNeeded} more run(s) from ${ballsRemaining} ball(s) to reach the target of ${target}.`;
+  answer =
+    target !== null
+      ? `The target is ${target} runs.`
+      : "The target is not available yet.";
+    } else if (
+  question.includes("remaining") ||
+  question.includes("need") ||
+  question.includes("left to win")
+) {
+  answer =
+    target === null
+      ? "The target is not available yet."
+      : match.runs >= target
+      ? `The target of ${target} has been reached.`
+      : `The batting team needs ${runsNeeded} more run(s) from ${ballsRemaining} ball(s) to reach the target of ${target}.`;
     } else if (question.includes("latest ball") || question.includes("last ball") || question.includes("what happened")) {
       answer = latestBall
         ? `Latest ball: ${latestBall.over}.${latestBall.ball} — ${latestBall.description}. Score: ${latestBall.runs}/${latestBall.wickets}.`
         : "No ball has been recorded yet. Commentary will appear once the match starts.";
     } else if (question.includes("score") || question.includes("how many run") || question.includes("current run")) {
-      answer = `${match.team1 || "The batting team"} is at ${match.runs}/${match.wickets} after ${overs}.${ballsInOver} overs.`;
+      answer = `${currentBattingTeam || "The batting team"} is at ${match.runs}/${match.wickets} after ${overs}.${ballsInOver} overs.`;
     } else if (question.includes("team") || question.includes("playing")) {
       answer = match.team1 && match.team2
         ? `The match is ${match.team1} vs ${match.team2}.`
@@ -1077,38 +1114,55 @@ const ballsRemaining = Math.max(0, 120 - match.balls);
               <div className="teams">
                 <div className="team">
                   <div className="flag">🏏</div>
-                  <h2>{match.team1 || "Team 1"}</h2>
+                  <h2>{currentBattingTeam || "Batting Team"}</h2>
+                  <p className="small-text">Batting</p>
                   <p className="score">
                     {match.runs}/{match.wickets}
                   </p>
                   <p className="overs">
                     {overs}.{ballsInOver} Overs
                   </p>
+                  {match.innings === 2 && target !== null && (
+                    <p className="overs">
+                      {targetReached
+                        ? "Target reached"
+                        : `Needs ${runsNeeded} run(s) to win`}
+                    </p>
+                  )}
                 </div>
 
                 <div className="vs">VS</div>
 
                 <div className="team">
                   <div className="flag">🏏</div>
-                  <h2>{match.team2 || "Team 2"}</h2>
-                  <p className="score">Yet to bat</p>
+                  <h2>{currentBowlingTeam || "Bowling Team"}</h2>
+                  <p className="small-text">Bowling</p>
+                  <p className="score">
+                    {match.innings === 1
+                      ? "Yet to bat"
+                      : firstInningsScore != null
+                      ? `${firstInningsScore}/10 max wickets`
+                      : "First innings score"}
+                  </p>
                   <p className="overs">
-  Target: {target !== null ? target : "Waiting for 1st innings"}
-</p>
+                    Target: {target !== null ? target : "Waiting for 1st innings"}
+                  </p>
                 </div>
               </div>
 
               <div className="status">
-                {match.status === "Upcoming"
-                  ? "Waiting for Admin to start the match."
-                  : match.status === "Completed"
-                  ? "Match completed."
-                  : match.runs >= target
-                  ? `${match.team1} has reached the target!`
-                  : match.balls >= 120 || match.wickets >= 10
-                  ? "Innings completed"
-                  : `${match.team1} needs ${runsNeeded} runs in ${ballsRemaining} balls`}
-              </div>
+  {match.status === "Upcoming"
+    ? "Waiting for Admin to start the match."
+    : match.status === "Completed"
+    ? targetReached
+      ? `${currentBattingTeam || match.team2} has reached the target and won!`
+      : `${currentBowlingTeam || match.team1} wins! Match completed.`
+    : match.innings === 1
+    ? `${currentBattingTeam || match.team1} is Batting | ${currentBowlingTeam || match.team2} is Bowling`
+    : match.innings === 2
+    ? `${currentBattingTeam || match.team2} is Batting | ${currentBowlingTeam || match.team1} is Bowling`
+    : "Match is in progress"}
+</div>
             </section>
 
             {/* Content Grid */}
@@ -1128,9 +1182,10 @@ const ballsRemaining = Math.max(0, 120 - match.balls);
                     {match.feed.map((ball) => (
                       <div
                         className={getBallClass(ball.outcome)}
-                        key={ball.seq}
+                        key={`${ball.innings || 1}-${ball.seq}`}
                       >
                         <span className="ball-number">
+                          {ball.innings ? `I${ball.innings} ` : ""}
                           {ball.over}.{ball.ball}
                         </span>
 
@@ -1169,7 +1224,7 @@ const ballsRemaining = Math.max(0, 120 - match.balls);
                       <h3>🏏 Live Match Analysis</h3>
 
                       <p>
-                        {match.team1} is currently at{" "}
+                        {currentBattingTeam || "The batting team"} is currently at{" "}
                         {match.runs}/{match.wickets} after{" "}
                         {overs}.{ballsInOver} overs.
                       </p>
@@ -1288,7 +1343,7 @@ const ballsRemaining = Math.max(0, 120 - match.balls);
                   myPredictions.map((item) => (
                     <div className="leader" key={item._id}>
                       <span>
-                        Over {item.overNumber}: {item.predictedRuns}{" "}
+                        {item.innings ? `Innings ${item.innings} — ` : ""}Over {item.overNumber}: {item.predictedRuns}{" "}
                         runs, {item.predictedWickets} wickets
                       </span>
 

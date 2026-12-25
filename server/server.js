@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 const mongoose = require("mongoose");
@@ -57,14 +58,11 @@ const io = new Server(server, {
 
 // =====================================
 // OPTIONAL SOCKET AUTHENTICATION
-// Guests can still receive live scores.
-// Authentication is required only to send chat messages.
 // =====================================
 
 io.use((socket, next) => {
     const token = socket.handshake.auth?.token;
 
-    // Allow guests to connect for live scores
     if (!token) {
         socket.user = null;
         return next();
@@ -80,7 +78,6 @@ io.use((socket, next) => {
 
         next();
     } catch (error) {
-        // Invalid token should not block live-score viewing
         socket.user = null;
         next();
     }
@@ -88,7 +85,6 @@ io.use((socket, next) => {
 
 // =====================================
 // FAN CHAT RATE LIMITING
-// 5 messages per user in 10 seconds
 // =====================================
 
 const chatRateLimits = new Map();
@@ -102,19 +98,16 @@ function checkChatRateLimit(userId) {
 
     let timestamps = chatRateLimits.get(userId) || [];
 
-    // Remove timestamps outside the time window
     timestamps = timestamps.filter(
         (timestamp) => now - timestamp < CHAT_WINDOW_MS
     );
 
     if (timestamps.length >= CHAT_MESSAGE_LIMIT) {
         chatRateLimits.set(userId, timestamps);
-
         return false;
     }
 
     timestamps.push(now);
-
     chatRateLimits.set(userId, timestamps);
 
     return true;
@@ -143,15 +136,27 @@ async function moderateChatMessage(message) {
     return moderationResult.flagged === true;
 }
 
-// Current live match
+// =====================================
+// CURRENT LIVE MATCH
+// =====================================
+
 let match = {
     id: null,
     team1: "",
     team2: "",
     status: "Upcoming",
+
+    innings: 1,
+    firstInningsScore: null,
+    target: null,
+
+    battingTeam: "",
+    bowlingTeam: "",
+
     runs: 0,
     wickets: 0,
     balls: 0,
+
     feed: []
 };
 
@@ -159,7 +164,15 @@ let match = {
 let simulatorRunning = false;
 let simulatorBusy = false;
 
-// Track score at the beginning of each over
+// Two-innings match state
+let innings = 1;
+let firstInningsScore = null;
+let target = null;
+
+let battingTeam = "";
+let bowlingTeam = "";
+
+// Track score at beginning of each over
 let overStartRuns = 0;
 let overStartWickets = 0;
 
@@ -201,7 +214,8 @@ function generateCommentary(outcome) {
 
     if (outcome === "W") {
         if (match.wickets >= 9) {
-            commentary = "WICKET! The batting team is down to its last wicket!";
+            commentary =
+                "WICKET! The batting team is down to its last wicket!";
         } else if (match.wickets >= 7) {
             commentary =
                 "WICKET! The bowling team is putting the batting side under pressure!";
@@ -270,22 +284,48 @@ app.post(
                 });
             }
 
+            // Reset match for a fresh simulation
             selectedMatch.status = "Live";
+            selectedMatch.innings = 1;
+            selectedMatch.firstInningsScore = null;
+            selectedMatch.runs = 0;
+            selectedMatch.wickets = 0;
+            selectedMatch.balls = 0;
+
             await selectedMatch.save();
 
+            // Initialize current match
             match = {
                 id: selectedMatch._id.toString(),
+
                 team1: selectedMatch.team1,
                 team2: selectedMatch.team2,
+
                 status: "Live",
-                runs: selectedMatch.runs,
-                wickets: selectedMatch.wickets,
-                balls: selectedMatch.balls,
+
+                innings: 1,
+                firstInningsScore: null,
+                target: null,
+
+                battingTeam: selectedMatch.team1,
+                bowlingTeam: selectedMatch.team2,
+
+                runs: 0,
+                wickets: 0,
+                balls: 0,
+
                 feed: []
             };
 
-            overStartRuns = match.runs;
-            overStartWickets = match.wickets;
+            innings = 1;
+            firstInningsScore = null;
+            target = null;
+
+            battingTeam = match.team1;
+            bowlingTeam = match.team2;
+
+            overStartRuns = 0;
+            overStartWickets = 0;
 
             simulatorRunning = true;
 
@@ -296,7 +336,9 @@ app.post(
                 match
             });
 
-            console.log(`${match.team1} vs ${match.team2} started`);
+            console.log(
+                `${match.team1} vs ${match.team2} started`
+            );
         } catch (error) {
             console.error("Start match error:", error.message);
 
@@ -319,7 +361,8 @@ app.post(
         try {
             if (match.id !== req.params.id) {
                 return res.status(404).json({
-                    message: "This is not the current live match"
+                    message:
+                        "This is not the current live match"
                 });
             }
 
@@ -329,6 +372,11 @@ app.post(
 
             if (selectedMatch) {
                 selectedMatch.status = "Completed";
+
+                selectedMatch.innings = match.innings;
+                selectedMatch.firstInningsScore =
+                    match.firstInningsScore;
+
                 selectedMatch.runs = match.runs;
                 selectedMatch.wickets = match.wickets;
                 selectedMatch.balls = match.balls;
@@ -345,7 +393,9 @@ app.post(
                 match
             });
 
-            console.log(`${match.team1} vs ${match.team2} completed`);
+            console.log(
+                `${match.team1} vs ${match.team2} completed`
+            );
         } catch (error) {
             console.error("Stop match error:", error.message);
 
@@ -355,6 +405,92 @@ app.post(
         }
     }
 );
+
+// =====================================
+// COMPLETE MATCH
+// =====================================
+
+async function completeMatch() {
+    simulatorRunning = false;
+
+    match.status = "Completed";
+
+    await Match.findByIdAndUpdate(match.id, {
+        status: "Completed",
+
+        innings: match.innings,
+        firstInningsScore: match.firstInningsScore,
+
+        runs: match.runs,
+        wickets: match.wickets,
+        balls: match.balls
+    });
+
+    io.emit("matchUpdate", match);
+
+    if (match.innings === 2 && target !== null) {
+        if (match.runs >= target) {
+            console.log(
+                `${match.battingTeam} has reached the target!`
+            );
+        } else {
+            console.log(
+                `${match.bowlingTeam} wins the match!`
+            );
+        }
+    } else {
+        console.log("Match completed");
+    }
+}
+
+// =====================================
+// SWITCH TO SECOND INNINGS
+// =====================================
+
+async function startSecondInnings() {
+    firstInningsScore = match.runs;
+
+    target = firstInningsScore + 1;
+
+    innings = 2;
+
+    battingTeam = match.team2;
+    bowlingTeam = match.team1;
+
+    match.innings = 2;
+
+    match.firstInningsScore = firstInningsScore;
+    match.target = target;
+
+    match.battingTeam = battingTeam;
+    match.bowlingTeam = bowlingTeam;
+
+    match.runs = 0;
+    match.wickets = 0;
+    match.balls = 0;
+
+    overStartRuns = 0;
+    overStartWickets = 0;
+
+    await Match.findByIdAndUpdate(match.id, {
+        status: "Live",
+
+        innings: 2,
+        firstInningsScore,
+
+        runs: 0,
+        wickets: 0,
+        balls: 0
+    });
+
+    io.emit("matchUpdate", match);
+
+    console.log(
+        `Second innings started. ` +
+        `${battingTeam} batting, ${bowlingTeam} bowling. ` +
+        `Target: ${target}`
+    );
+}
 
 // =====================================
 // GENERATE ONE BALL WITH COMMENTARY
@@ -368,30 +504,45 @@ async function simulateBall() {
     simulatorBusy = true;
 
     try {
-        // Check match completion
-        if (match.wickets >= 10 || match.balls >= 120) {
-            simulatorRunning = false;
-            match.status = "Completed";
+        // =====================================
+        // FIRST INNINGS COMPLETION
+        // =====================================
 
-            try {
-                await Match.findByIdAndUpdate(match.id, {
-                    status: "Completed",
-                    runs: match.runs,
-                    wickets: match.wickets,
-                    balls: match.balls
-                });
+        if (
+            innings === 1 &&
+            (match.wickets >= 10 || match.balls >= 120)
+        ) {
+            console.log(
+                `First innings completed. ` +
+                `${match.team1} scored ${match.runs}/${match.wickets}`
+            );
 
-                io.emit("matchUpdate", match);
-
-                console.log("Match completed");
-            } catch (error) {
-                console.error("Match completion error:", error.message);
-            }
+            await startSecondInnings();
 
             return;
         }
 
-        // Possible ball outcomes
+        // =====================================
+        // SECOND INNINGS COMPLETION
+        // =====================================
+
+        if (innings === 2) {
+            const targetReached =
+                target !== null && match.runs >= target;
+
+            const inningsFinished =
+                match.wickets >= 10 || match.balls >= 120;
+
+            if (targetReached || inningsFinished) {
+                await completeMatch();
+                return;
+            }
+        }
+
+        // =====================================
+        // POSSIBLE BALL OUTCOMES
+        // =====================================
+
         const outcomes = [0, 1, 1, 2, 3, 4, 6, "W"];
 
         const outcome = outcomes[
@@ -418,17 +569,28 @@ async function simulateBall() {
                 ? ((match.runs * 6) / match.balls).toFixed(2)
                 : "0.00";
 
-        // Generate commentary
+        // =====================================
+        // GENERATE COMMENTARY
+        // =====================================
+
         let description;
 
         try {
             description = await generateAICommentary({
                 team1: match.team1,
                 team2: match.team2,
+
+                innings: match.innings,
+
+                battingTeam: match.battingTeam,
+                bowlingTeam: match.bowlingTeam,
+
                 runs: match.runs,
                 wickets: match.wickets,
+
                 overs: `${overs}.${ballsInOver}`,
                 runRate,
+
                 outcome
             });
 
@@ -438,22 +600,38 @@ async function simulateBall() {
 
             console.log("Commentary generated");
         } catch (error) {
-            console.error("Commentary failed:", error.message);
+            console.error(
+                "Commentary failed:",
+                error.message
+            );
 
             description = generateCommentary(outcome);
         }
 
-        // Ball details
+        // =====================================
+        // BALL DETAILS
+        // =====================================
+
         const ball = {
             seq: match.balls,
+
+            innings: match.innings,
+
             over: Math.floor((match.balls - 1) / 6),
             ball: ((match.balls - 1) % 6) + 1,
+
             runs: match.runs,
             wickets: match.wickets,
+
             outcome,
             description,
+
             team1: match.team1,
             team2: match.team2,
+
+            battingTeam: match.battingTeam,
+            bowlingTeam: match.bowlingTeam,
+
             timestamp: new Date()
         };
 
@@ -463,24 +641,40 @@ async function simulateBall() {
         // Keep latest 20 balls
         match.feed = match.feed.slice(0, 20);
 
-        // Update MongoDB score
+        // =====================================
+        // UPDATE MONGODB SCORE
+        // =====================================
+
         try {
             await Match.findByIdAndUpdate(match.id, {
+                status: match.status,
+
+                innings: match.innings,
+                firstInningsScore: match.firstInningsScore,
+
                 runs: match.runs,
                 wickets: match.wickets,
-                balls: match.balls,
-                status: match.status
+                balls: match.balls
             });
         } catch (error) {
-            console.error("Score update error:", error.message);
+            console.error(
+                "Score update error:",
+                error.message
+            );
         }
 
-        // Automatic prediction scoring
+        // =====================================
+        // AUTOMATIC PREDICTION SCORING
+        // =====================================
+
         if (match.balls % 6 === 0) {
             const overNumber = Math.floor(match.balls / 6);
 
-            const actualRuns = match.runs - overStartRuns;
-            const actualWickets = match.wickets - overStartWickets;
+            const actualRuns =
+                match.runs - overStartRuns;
+
+            const actualWickets =
+                match.wickets - overStartWickets;
 
             try {
                 const predictions = await Prediction.find({
@@ -514,8 +708,10 @@ async function simulateBall() {
                 }
 
                 console.log(
+                    `Innings ${match.innings}, ` +
                     `Over ${overNumber} completed. ` +
-                    `Actual runs: ${actualRuns}, wickets: ${actualWickets}. ` +
+                    `Actual runs: ${actualRuns}, ` +
+                    `wickets: ${actualWickets}. ` +
                     `Predictions scored: ${predictions.length}`
                 );
 
@@ -529,14 +725,25 @@ async function simulateBall() {
             }
         }
 
-        // Send ball-by-ball update
+        // =====================================
+        // SEND BALL-BY-BALL UPDATE
+        // =====================================
+
         io.emit("ball", ball);
 
         // Send updated scoreboard
         io.emit("matchUpdate", match);
 
         console.log(
-            `${match.team1} vs ${match.team2}: ${description}`
+            `Innings ${match.innings}: ` +
+            `${match.battingTeam} batting, ` +
+            `${match.bowlingTeam} bowling. ` +
+            `${match.runs}/${match.wickets} - ${description}`
+        );
+    } catch (error) {
+        console.error(
+            "Simulation error:",
+            error.message
         );
     } finally {
         simulatorBusy = false;
@@ -565,24 +772,33 @@ io.on("connection", (socket) => {
 
         const oldestSeq =
             match.feed.length > 0
-                ? Math.min(...match.feed.map((ball) => ball.seq))
+                ? Math.min(
+                      ...match.feed.map((ball) => ball.seq)
+                  )
                 : match.balls + 1;
 
         const replayData = {
             balls: missedBalls,
+
             currentSeq: match.balls,
             oldestSeq,
+
             complete: lastReceived >= oldestSeq - 1
         };
 
         socket.emit("replay", replayData);
 
-        console.log(`Replay requested after ball ${lastReceived}`);
-        console.log(`${missedBalls.length} missed balls sent`);
+        console.log(
+            `Replay requested after ball ${lastReceived}`
+        );
+
+        console.log(
+            `${missedBalls.length} missed balls sent`
+        );
     });
 
     // =====================================
-    // M5: FAN CHAT MESSAGE
+    // FAN CHAT MESSAGE
     // =====================================
 
     socket.on("chatMessage", async (rawMessage, callback) => {
@@ -593,15 +809,14 @@ io.on("connection", (socket) => {
         };
 
         try {
-            // Require authenticated user
             if (!socket.user || !socket.user.userId) {
                 return reply({
                     ok: false,
-                    message: "Please log in to send chat messages."
+                    message:
+                        "Please log in to send chat messages."
                 });
             }
 
-            // Validate message type
             if (typeof rawMessage !== "string") {
                 return reply({
                     ok: false,
@@ -611,7 +826,6 @@ io.on("connection", (socket) => {
 
             const message = rawMessage.trim();
 
-            // Reject empty messages
             if (!message) {
                 return reply({
                     ok: false,
@@ -619,7 +833,6 @@ io.on("connection", (socket) => {
                 });
             }
 
-            // Reject messages that exceed the character limit
             if (message.length > CHAT_MAX_LENGTH) {
                 return reply({
                     ok: false,
@@ -628,8 +841,9 @@ io.on("connection", (socket) => {
                 });
             }
 
-            // Apply rate limiting
-            const allowed = checkChatRateLimit(socket.user.userId);
+            const allowed = checkChatRateLimit(
+                socket.user.userId
+            );
 
             if (!allowed) {
                 return reply({
@@ -639,32 +853,38 @@ io.on("connection", (socket) => {
                 });
             }
 
-            // Retrieve user from database
-            const user = await User.findById(socket.user.userId)
-                .select("name role");
+            const user = await User.findById(
+                socket.user.userId
+            ).select("name role");
 
             if (!user) {
                 return reply({
                     ok: false,
-                    message: "User account not found. Please log in again."
+                    message:
+                        "User account not found. Please log in again."
                 });
             }
 
-            // Only Fans and Admins can chat
-            if (user.role !== "Fan" && user.role !== "Admin") {
+            if (
+                user.role !== "Fan" &&
+                user.role !== "Admin"
+            ) {
                 return reply({
                     ok: false,
-                    message: "You are not allowed to send chat messages."
+                    message:
+                        "You are not allowed to send chat messages."
                 });
             }
 
-            // AI moderation
             let flagged;
 
             try {
                 flagged = await moderateChatMessage(message);
             } catch (error) {
-                console.error("Chat moderation error:", error.message);
+                console.error(
+                    "Chat moderation error:",
+                    error.message
+                );
 
                 return reply({
                     ok: false,
@@ -673,7 +893,6 @@ io.on("connection", (socket) => {
                 });
             }
 
-            // Do not broadcast flagged messages
             if (flagged) {
                 return reply({
                     ok: false,
@@ -682,15 +901,15 @@ io.on("connection", (socket) => {
                 });
             }
 
-            // Approved chat message
             const chatMessage = {
                 id: new mongoose.Types.ObjectId().toString(),
+
                 name: user.name,
                 message,
+
                 timestamp: new Date().toISOString()
             };
 
-            // Broadcast approved message to connected users
             io.emit("chatMessage", chatMessage);
 
             reply({
@@ -698,13 +917,19 @@ io.on("connection", (socket) => {
                 message: "Message sent successfully."
             });
 
-            console.log(`Chat message sent by ${user.name}`);
+            console.log(
+                `Chat message sent by ${user.name}`
+            );
         } catch (error) {
-            console.error("Chat message error:", error.message);
+            console.error(
+                "Chat message error:",
+                error.message
+            );
 
             reply({
                 ok: false,
-                message: "Unable to send message. Please try again."
+                message:
+                    "Unable to send message. Please try again."
             });
         }
     });
@@ -740,15 +965,22 @@ async function startServer() {
             serverSelectionTimeoutMS: 15000
         });
 
-        console.log("MongoDB connected successfully");
+        console.log(
+            "MongoDB connected successfully"
+        );
 
         const PORT = process.env.PORT || 5000;
 
         server.listen(PORT, () => {
-            console.log(`Server running on port ${PORT}`);
+            console.log(
+                `Server running on port ${PORT}`
+            );
         });
     } catch (error) {
-        console.error("Server startup failed:");
+        console.error(
+            "Server startup failed:"
+        );
+
         console.error(error.message);
 
         process.exit(1);
